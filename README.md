@@ -732,6 +732,11 @@ The ESLint config also skips anything git ignores, using `git ls-files --others 
 Older installs kept these files at the repo root. Install-Lint moves a root
 `vendored-paths.local.txt` into `.github/lint/` and lists the other old copies for you to delete.
 
+The ESLint config rejects single-letter names, `_` included. `id-length` covers variables,
+parameters, class fields and aliased imports, and the config's own rules cover what it skips: type
+parameters, type and enum names, signature parameters, mapped type keys, tuple and statement
+labels, shorthand destructuring, constructor parameter properties and imports without an alias.
+
 Install-Lint also adds vendored paths to the typos and gitleaks configs. Gitleaks keeps its default
 secret-detection rules; only vendored paths are allowed through.
 
@@ -743,12 +748,14 @@ Install-Lint stops on a repeated table. Any other `.local.toml`, `gitleaks.local
 error.
 
 `style_check.py` and the `style_*.py` modules beside it check things the linters can't: comments and
-inline suppressions in Rust, C# and Python; source files over 600 lines; literal en and em dashes in
-any tracked text file outside the vendored paths, UTF-16 files with a byte order mark included
-(escapes such as `\N{EN DASH}` are fine); Sass, Less and Stylus files; committed generated C#;
-crates that don't inherit `[workspace.lints]`; lint or format configs below the repo root or inside
-project files, and checker files outside `.github/lint/`. Run it from the repo root with Python
-3.11+. `-B` keeps `__pycache__` out of the repo.
+inline suppressions in Rust, C# and Python; source files over 600 lines; single-letter generic
+parameters, lifetimes and loop labels in Rust, which clippy's `min_ident_chars` skips (`'_` and
+`'static` are fine); literal en and em dashes in any tracked text file outside the vendored paths,
+UTF-16 files with a byte order mark included (escapes such as `\N{EN DASH}` are fine); Sass, Less
+and Stylus files; committed generated C#; crates that don't inherit `[workspace.lints]`; lint or
+format configs below the repo root or inside project files, and checker files outside
+`.github/lint/`. Run it from the repo root with Python 3.11+. `-B` keeps `__pycache__` out of the
+repo.
 
 ```
 python -B .github/lint/style_check.py

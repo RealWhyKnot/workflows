@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from style_scan import Comment, Finding, Lexer, count_lines, find_closing_brace, first_code_line
+from style_scan import Comment, Finding, Lexer, Scan, count_lines, find_closing_brace, first_code_line
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -80,6 +80,17 @@ RUST_EXPECT_CLOSE = re.compile(r"\s*\]")
 RUST_EXPECT_LINT = re.compile(r"[a-z][a-z0-9_]*(?:\s*::\s*[a-z][a-z0-9_]*)?")
 RUST_REASON_KEY = re.compile(r"reason\s*=")
 RUST_REASON = re.compile(r'reason\s*=\s*(?:"((?:[^"\\]|\\.)*)"|r(#*)"(.*?)"\2)', re.DOTALL)
+RUST_GENERICS = re.compile(r"\b(?:(?:fn|struct|enum|union|trait|type)\s+(?:r#)?\w+\s*|impl\s*|for\s*)<")
+RUST_GENERIC_PARAM = re.compile(
+    r"\s*(?:#\[[^\]]*\]\s*)*(?:(?P<lifetime>'\w+)|const\s+(?P<constant>\w+)|(?:r#)?(?P<type>\w+))",
+)
+RUST_LABEL = re.compile(r"(?P<label>'\w+)\s*:\s*(?:(?:loop|while|for)\b|\{)")
+RUST_NAME_KINDS: dict[str, str] = {
+    "lifetime": "lifetime",
+    "constant": "const parameter",
+    "type": "type parameter",
+    "label": "loop label",
+}
 OPENERS = "([{"
 CLOSERS = ")]}"
 CSHARP_SUPPRESSION = re.compile(r"\b(?:Unconditional)?SuppressMessage(?:Attribute)?\b")
@@ -158,7 +169,60 @@ def check_rust(path: str, text: str) -> RustReport:
     for match in RUST_TEST_MODULE.finditer(code):
         close = find_closing_brace(code, match.end() - 1)
         test_lines += scan.line_of(close) - scan.line_of(match.start()) + 1
+    findings.extend(rust_name_findings(path, scan, code))
     return RustReport(findings, count_lines(text) - test_lines)
+
+
+def generic_params(code: str, start: int) -> list[Span]:
+    parts: list[Span] = []
+    nesting = 0
+    angles = 0
+    begin = start
+    for index in range(start, len(code)):
+        char = code[index]
+        if char in OPENERS:
+            nesting += 1
+        elif char in CLOSERS:
+            if not nesting:
+                return []
+            nesting -= 1
+        elif nesting:
+            continue
+        elif char == "<":
+            angles += 1
+        elif char == ">" and code[index - 1] != "-":
+            if not angles:
+                parts.append(Span(begin, index))
+                return parts
+            angles -= 1
+        elif char == "," and not angles:
+            parts.append(Span(begin, index))
+            begin = index + 1
+    return []
+
+
+def is_single_letter(name: str) -> bool:
+    bare = name.removeprefix("'")
+    return len(bare) == 1 and bare != "_"
+
+
+def rust_name_finding(path: str, scan: Scan, match: re.Match[str]) -> Finding | None:
+    kind = match.lastgroup
+    if kind is None or not is_single_letter(match[kind]):
+        return None
+    line = scan.line_of(match.start(kind))
+    return Finding(path, line, f"single-letter {RUST_NAME_KINDS[kind]} {match[kind]}; spell the name out (GEN-8)")
+
+
+def rust_name_findings(path: str, scan: Scan, code: str) -> list[Finding]:
+    matches = [
+        RUST_GENERIC_PARAM.match(code, part.begin, part.end)
+        for opening in RUST_GENERICS.finditer(code)
+        for part in generic_params(code, opening.end())
+    ]
+    matches.extend(RUST_LABEL.finditer(code))
+    findings = (rust_name_finding(path, scan, match) for match in matches if match is not None)
+    return [finding for finding in findings if finding is not None]
 
 
 @dataclass(frozen=True, slots=True)

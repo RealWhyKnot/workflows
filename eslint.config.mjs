@@ -68,6 +68,7 @@ const workerEntries = globSync("**/wrangler.{toml,json,jsonc}", { cwd: root, exc
 
 const toolEntries = ["**/*.config.{js,mjs,cjs,ts,mts,cts}", "**/*.d.ts", ...workerEntries];
 
+const singleLetter = "Spell the name out; single letters aren't names (GEN-8).";
 const syntax = [
   {
     selector:
@@ -145,8 +146,8 @@ const syntax = [
   },
   {
     selector:
-      ":matches(TSTypeParameter > Identifier.name, :matches(TSTypeAliasDeclaration, TSInterfaceDeclaration, TSEnumDeclaration, TSEnumMember, TSModuleDeclaration, TSDeclareFunction) > Identifier.id, :matches(TSFunctionType, TSConstructorType, TSMethodSignature, TSCallSignatureDeclaration, TSConstructSignatureDeclaration, TSDeclareFunction, TSEmptyBodyFunctionExpression, TSIndexSignature) > Identifier.params, TSIndexSignature > Identifier.parameters)[name=/^.$/u]",
-    message: "Spell the name out; single letters aren't names (GEN-8).",
+      ":matches(TSTypeParameter > Identifier.name, :matches(TSTypeAliasDeclaration, TSInterfaceDeclaration, TSEnumDeclaration, TSEnumMember, TSModuleDeclaration, TSDeclareFunction) > Identifier.id, :matches(TSFunctionType, TSConstructorType, TSMethodSignature, TSCallSignatureDeclaration, TSConstructSignatureDeclaration, TSDeclareFunction, TSEmptyBodyFunctionExpression, TSIndexSignature) > Identifier.params, TSIndexSignature > Identifier.parameters, TSMappedType > Identifier.key, TSParameterProperty > Identifier.parameter, TSNamedTupleMember > Identifier.label, LabeledStatement > Identifier.label, ObjectPattern > Property[shorthand=true] > Identifier.value)[name=/^.$/u]",
+    message: singleLetter,
   },
 ];
 const defaultExports = [
@@ -254,6 +255,18 @@ const local = {
         };
       },
     },
+    "import-name": {
+      meta: { type: "suggestion", schema: [] },
+      create(context) {
+        const nameOf = (node) => (node.type === "Identifier" ? node.name : node.value);
+        return {
+          ImportSpecifier(node) {
+            const name = nameOf(node.local);
+            if (/^.$/u.test(name) && nameOf(node.imported) === name) context.report({ node: node.local, message: singleLetter });
+          },
+        };
+      },
+    },
   },
 };
 
@@ -300,6 +313,7 @@ export default defineConfig(
       "local/comments": "error",
       "local/file-name": "error",
       "local/fetch-ok": "error",
+      "local/import-name": "error",
       "@typescript-eslint/consistent-type-assertions": ["error", { assertionStyle: "as", objectLiteralTypeAssertions: "never" }],
       "@typescript-eslint/ban-ts-comment": ["error", { "ts-check": true, "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true }],
       "@typescript-eslint/consistent-type-definitions": ["error", "type"],
