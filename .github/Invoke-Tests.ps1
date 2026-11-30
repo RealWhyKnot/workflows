@@ -19,10 +19,14 @@ $run = {
         $ErrorActionPreference = 'Continue'
         & $Exe -NoProfile -File $File 2>&1
     }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
     $lines = & $quiet $Pwsh $Path
     $code = $LASTEXITCODE
-    [pscustomobject]@{ Lines = @(foreach ($line in @($lines)) { "$line" }); Code = $code }
+    $seconds = $watch.Elapsed.TotalSeconds
+    [pscustomobject]@{ Lines = @(foreach ($line in @($lines)) { "$line" }); Code = $code; Seconds = $seconds }
 }
+$started = [Diagnostics.Stopwatch]::StartNew()
+$timings = [System.Collections.Generic.List[object]]::new()
 $jobs = @(foreach ($file in $files) {
         Start-ThreadJob -ThrottleLimit $throttle -ScriptBlock $run -ArgumentList $pwsh, (Join-Path $root $file)
     })
@@ -35,7 +39,14 @@ for ($index = 0; $index -lt $files.Count; $index++) {
     }
     foreach ($line in $result[0].Lines) { [Console]::Out.WriteLine($line) }
     if ($result[0].Code -ne 0) { $failures.Add($files[$index]) }
+    $timings.Add([pscustomobject]@{ File = $files[$index]; Seconds = $result[0].Seconds })
 }
+[Console]::Out.WriteLine('Slowest test scripts:')
+foreach ($timing in @($timings | Sort-Object -Property Seconds -Descending | Select-Object -First 5)) {
+    [Console]::Out.WriteLine(('  {0,6:N1} s {1}' -f $timing.Seconds, $timing.File))
+}
+$summary = 'Ran {0} scripts in {1:N1} s on {2} threads' -f $files.Count, $started.Elapsed.TotalSeconds, $throttle
+[Console]::Out.WriteLine($summary)
 if ($failures.Count -gt 0) {
     [Console]::Error.WriteLine("Failed: $($failures -join ', ')")
     exit 1
