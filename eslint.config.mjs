@@ -116,6 +116,25 @@ const syntax = [
       ":matches(CallExpression[callee.name=/^parse(Int|Float)$/], CallExpression[callee.object.name='Number'][callee.property.name=/^parse(Int|Float)$/]):not([arguments.1.type='Literal']:not([arguments.1.value=10]))",
     message: "Parse decimal numbers with Number() and check Number.isFinite; parseInt only for another radix.",
   },
+  {
+    selector: "AssignmentExpression[left.type='MemberExpression'][left.property.name=/^(innerHTML|outerHTML)$/]",
+    message: "Set text with textContent or build nodes, never innerHTML or outerHTML (SEC-3).",
+  },
+  {
+    selector: "CallExpression[callee.property.name='insertAdjacentHTML'], CallExpression[callee.object.name='document'][callee.property.name=/^write(ln)?$/]",
+    message: "No insertAdjacentHTML or document.write; use textContent or build nodes (SEC-3).",
+  },
+  {
+    selector:
+      "ImportDeclaration[source.value=/^(node:)?child_process$/] > ImportSpecifier[imported.name=/^exec(Sync)?$/], VariableDeclarator[init.callee.name='require'][init.arguments.0.value=/^(node:)?child_process$/] > ObjectPattern > Property[key.name=/^exec(Sync)?$/], MemberExpression[object.name=/^(child_process|childProcess)$/][property.name=/^exec(Sync)?$/]",
+    message: "Start programs with spawn or execFile and an argument array, never exec or execSync (SEC-9).",
+  },
+  { selector: "Property[key.name='shell'][value.value=true]", message: "No shell: true; pass the program and an argument array (SEC-9)." },
+  { selector: "Property[key.name='rejectUnauthorized'][value.value=false]", message: "Certificate checks stay on (SEC-32)." },
+  {
+    selector: "CallExpression[callee.property.name=/^(prepare|exec)$/][arguments.0.type='TemplateLiteral'][arguments.0.expressions.length>0]",
+    message: "Bind SQL values as parameters, never ${} in the SQL text (SEC-8).",
+  },
 ];
 const defaultExports = [
   { selector: "ExportDefaultDeclaration, TSExportAssignment, ExportSpecifier[exported.name='default']", message: "Named exports only (TS-3)." },
@@ -257,6 +276,9 @@ export default defineConfig(
       eqeqeq: ["error", "smart"],
       "guard-for-in": "error",
       "max-lines": ["error", { max: 600, skipBlankLines: false, skipComments: false }],
+      "no-eval": "error",
+      "no-new-func": "error",
+      "no-script-url": "error",
       "no-restricted-syntax": ["error", ...syntax, ...defaultExports],
       "no-var": "error",
       "preserve-caught-error": ["error", { requireCatchParameter: true }],
@@ -331,6 +353,7 @@ export default defineConfig(
             "vue/define-props-declaration": ["error", "type-based"],
             "vue/no-restricted-syntax": ["error", ...vueStyle],
             "vue/enforce-style-attribute": "error",
+            "vue/no-v-html": "error",
           },
         },
       ]
