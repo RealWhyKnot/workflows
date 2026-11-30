@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import shutil
 import subprocess
 import sys
@@ -28,24 +29,42 @@ class CheckResult:
     found: list[str]
 
 
+@functools.cache
+def empty_repository() -> tempfile.TemporaryDirectory[str]:
+    folder = tempfile.TemporaryDirectory(prefix="style-check-template-")
+    _ = subprocess.run([GIT, "init", "-q", folder.name], check=True, timeout=60)
+    _ = subprocess.run([GIT, "-C", folder.name, "config", "core.autocrlf", "false"], check=True, timeout=60)
+    return folder
+
+
 class RepoCase(unittest.TestCase):
     root = Path()
+
+    def __init__(self, method_name: str = "runTest") -> None:
+        super().__init__(method_name)
+        self.unstaged: list[str] = []
 
     @override
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory(prefix="style-check-")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        _ = subprocess.run([GIT, "init", "-q", str(self.root)], check=True, timeout=60)
-        _ = subprocess.run([GIT, "-C", str(self.root), "config", "core.autocrlf", "false"], check=True, timeout=60)
+        _ = shutil.copytree(Path(empty_repository().name) / ".git", self.root / ".git")
 
     def write(self, path: str, text: str) -> None:
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         _ = target.write_bytes(text.encode("utf-8"))
-        _ = subprocess.run([GIT, "-C", str(self.root), "add", path], check=True, timeout=60)
+        self.unstaged.append(path)
+
+    def stage(self) -> None:
+        present = [path for path in dict.fromkeys(self.unstaged) if (self.root / path).exists()]
+        self.unstaged.clear()
+        if present:
+            _ = subprocess.run([GIT, "-C", str(self.root), "add", "--", *present], check=True, timeout=60)
 
     def run_check(self) -> CheckResult:
+        self.stage()
         result = subprocess.run(
             [sys.executable, "-B", str(SCRIPT), str(self.root)],
             capture_output=True,
@@ -433,6 +452,7 @@ class VendoredPathTests(RepoCase):
             _ = shutil.copy(SCRIPT.with_name(name), lint / name)
         self.write(LOCAL, lines("upstream-lib/", "vendor/"))
         self.write("upstream-lib/a.py", lines("# upstream"))
+        self.stage()
         installed = [sys.executable, "-B", str(lint / SCRIPT.name), str(self.root)]
         result = subprocess.run(installed, capture_output=True, text=True, encoding="utf-8", check=False, timeout=120)
         self.assertEqual(result.returncode, 1)
@@ -542,14 +562,25 @@ class ImportTests(RepoCase):
 
     def test_a_long_import_chain(self) -> None:
         count = 1200
-        for number in range(count):
+        names = [f"app/m{number}.py" for number in range(count)]
+        for number, name in enumerate(names):
             body = "import numpy" if number == count - 1 else f"from app import m{number + 1}"
-            target = self.root / "app" / f"m{number}.py"
+            target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             _ = target.write_bytes(f"{body}\n".encode())
         _ = (self.root / "app" / "__init__.py").write_bytes(b"")
         _ = (self.root / "app" / "main.py").write_bytes(lines("def run() -> None:", "    from app import m0").encode())
-        _ = subprocess.run([GIT, "-C", str(self.root), "add", "app"], check=True, timeout=60)
+        tracked = [*names, "app/__init__.py", "app/main.py"]
+        _ = subprocess.run(
+            [GIT, "-C", str(self.root), "update-index", "--add", "--info-only", "-z", "--stdin"],
+            input="\0".join(tracked).encode("utf-8"),
+            check=True,
+            timeout=60,
+        )
+        listed = subprocess.run(
+            [GIT, "-C", str(self.root), "ls-files", "-z"], capture_output=True, check=True, timeout=60
+        )
+        self.assertEqual(sorted(listed.stdout.decode("utf-8").split("\0")[:-1]), sorted(tracked))
         self.assert_clean()
 
 

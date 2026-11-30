@@ -129,6 +129,7 @@ class ConfigTests(RepoCase):
         copy.mkdir()
         for name in MODULES:
             _ = shutil.copy(SCRIPT.with_name(name), copy / name)
+        self.stage()
         result = subprocess.run(
             [sys.executable, "-B", str(copy / SCRIPT.name), str(self.root)],
             capture_output=True,

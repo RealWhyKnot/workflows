@@ -12,6 +12,7 @@ from typing import override
 from lint.common.tests.test_style_check import SCRIPT, VENDORED, RepoCase, lines
 
 WINDOWS = os.name == "nt"
+PYTHON = Path(sys.base_prefix, "python.exe") if WINDOWS else Path(sys.executable)
 
 
 def find_bash() -> str | None:
@@ -59,7 +60,7 @@ class RepoChecksTests(RepoCase):
             path = os.pathsep.join([path, str(root / "usr" / "bin"), str(root / "cmd")])
         self.environment = dict(os.environ, PATH=path, CALL_LOG=str(self.log), CI="false")
         if not WINDOWS:
-            for name in ("git", "mktemp", "rm", "cp", "timeout"):
+            for name in ("git", "mktemp", "rm", "cp", "xargs", "timeout"):
                 executable = shutil.which(name)
                 self.assertIsNotNone(executable)
                 (self.bin / name).symlink_to(executable or name)
@@ -70,7 +71,8 @@ class RepoChecksTests(RepoCase):
             "record = [name, *args]",
             "if name == 'gitleaks' and args[0] == 'dir':",
             "    folder = pathlib.Path(args[-1])",
-            "    record.append(sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()))",
+            "    found = folder.rglob('*')",
+            "    record.append(sorted(entry.relative_to(folder).as_posix() for entry in found if entry.is_file()))",
             "with open(os.environ['CALL_LOG'], 'a') as log:",
             "    log.write(json.dumps(record) + '\\n')",
             "if name == 'cargo' and args[0] == 'locate-project':",
@@ -86,12 +88,13 @@ class RepoChecksTests(RepoCase):
             tool = self.bin / name
             wrapper = lines(
                 "#!/bin/bash",
-                f'TOOL_NAME={name} exec "{Path(sys.executable).as_posix()}" "{source.as_posix()}" "$@"',
+                f'TOOL_NAME={name} exec "{PYTHON.as_posix()}" -I "{source.as_posix()}" "$@"',
             )
             _ = tool.write_bytes(wrapper.encode("utf-8"))
             tool.chmod(0o755)
 
     def run_runner(self) -> subprocess.CompletedProcess[str]:
+        self.stage()
         return subprocess.run(
             [BASH or "bash", str(SCRIPT.with_name("repo_checks.sh"))],
             cwd=self.root,
@@ -196,6 +199,7 @@ class RepoChecksTests(RepoCase):
     def test_windows_runs_natively_without_wsl(self) -> None:
         _ = self.environment.pop("LINT_WSL_DISTRO", None)
         program = 'OSTYPE=msys; source "${1}"'
+        self.stage()
         result = subprocess.run(
             [BASH or "bash", "-c", program, "bash", str(SCRIPT.with_name("repo_checks.sh"))],
             cwd=self.root,
