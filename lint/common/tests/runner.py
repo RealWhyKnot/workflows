@@ -51,7 +51,13 @@ def main() -> int:
     if loader.errors:
         _ = sys.stderr.write("".join(str(error) for error in loader.errors))
         return 1
-    test_ids = [test.id() for test in flatten(suite)]
+    return run_tests([test.id() for test in flatten(suite)])
+
+
+def run_tests(test_ids: list[str]) -> int:
+    if not test_ids:
+        _ = sys.stderr.write(f"No tests found under {TESTS}. Test files must be named test_*.py.\n")
+        return 1
     started = time.monotonic()
     outcomes: list[Outcome] = []
     workers = max(1, min(len(test_ids), os.cpu_count() or 1))
