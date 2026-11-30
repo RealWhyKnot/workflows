@@ -86,6 +86,18 @@ const security = [
   },
   { name: "default import", code: 'import cp from "child_process"; cp.exec(text);', match: byName, expected: 1 },
   {
+    name: "type-only namespace import",
+    code: 'import type * as cp from "node:child_process"; export type Options = cp.SpawnOptions;',
+    match: byName,
+    expected: 0,
+  },
+  {
+    name: "type-only default import",
+    code: 'import type cp from "child_process"; export type Options = typeof cp;',
+    match: byName,
+    expected: 0,
+  },
+  {
     name: "namespace import of another module",
     code: 'import * as path from "node:path"; path.join(text);',
     match: byName,
@@ -176,6 +188,18 @@ const security = [
     expected: 1,
   },
   { name: "prepare plain string", code: 'db.prepare("SELECT * FROM t WHERE id = ?");', match: sql, expected: 0 },
+  {
+    name: "prepare joined string literals",
+    code: 'db.prepare("SELECT * FROM t " + "WHERE id = ?");',
+    match: sql,
+    expected: 0,
+  },
+  {
+    name: "prepare literal joined to a value",
+    code: 'db.prepare("SELECT * FROM t " + "WHERE id = " + id);',
+    match: sql,
+    expected: 1,
+  },
   {
     name: "prepare template without values",
     code: "db.prepare(`SELECT * FROM t WHERE id = ?`);",

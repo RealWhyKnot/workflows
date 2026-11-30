@@ -25,8 +25,24 @@ run_pwsh() {
 root=$(git rev-parse --show-toplevel)
 cd "${root}"
 pwsh_path=$(command -v pwsh) || die 'pwsh is not on PATH. Install PowerShell 7.4 or newer.'
+finish() {
+  local status=$?
+  wait
+  if ((shown == 0)); then
+    for log in "${logs}"/*; do
+      if [[ -f ${log} ]]; then
+        printf 'pre-push: output of %s:\n' "${log##*/}" >&2
+        cat -- "${log}" >&2
+      fi
+    done
+  fi
+  rm -rf -- "${logs}"
+  exit "${status}"
+}
+
+shown=0
 logs=$(mktemp -d)
-trap 'wait; rm -rf -- "${logs}"' EXIT
+trap finish EXIT
 run_pwsh .github/lint/Invoke-PSLint.ps1 >"${logs}/Invoke-PSLint" 2>&1 &
 pslint=$!
 run_pwsh .github/Invoke-Tests.ps1 >"${logs}/Invoke-Tests" 2>&1 &
@@ -50,6 +66,7 @@ timeout 600 dotnet run .github/lint/CSharpStyle.cs -- .
 bash .github/lint/check-shell
 (cd lint/python/.github/lint && timeout 180 uv run --frozen python -B -m unittest discover -s selftest -t .)
 failed=0
+shown=1
 for job in "Invoke-PSLint:${pslint}" "Invoke-Tests:${pstests}" "lint-common-tests:${pytests}"; do
   name=${job%%:*}
   status=0

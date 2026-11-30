@@ -133,14 +133,14 @@ const syntax = [
   },
   {
     selector:
-      "ImportDeclaration[source.value=/^(node:)?child_process$/] > :matches(ImportNamespaceSpecifier, ImportDefaultSpecifier), VariableDeclarator[id.type='Identifier']:matches([init.callee.name='require'][init.arguments.0.value=/^(node:)?child_process$/], [init.argument.source.value=/^(node:)?child_process$/], [init.source.value=/^(node:)?child_process$/])",
+      "ImportDeclaration[source.value=/^(node:)?child_process$/][importKind!='type'] > :matches(ImportNamespaceSpecifier, ImportDefaultSpecifier), VariableDeclarator[id.type='Identifier']:matches([init.callee.name='require'][init.arguments.0.value=/^(node:)?child_process$/], [init.argument.source.value=/^(node:)?child_process$/], [init.source.value=/^(node:)?child_process$/])",
     message: "Import spawn or execFile from child_process by name so exec stays out of reach (SEC-9).",
   },
   { selector: "Property[key.name='shell'][value.value=true]", message: "No shell: true; pass the program and an argument array (SEC-9)." },
   { selector: "Property[key.name='rejectUnauthorized'][value.value=false]", message: "Certificate checks stay on (SEC-32)." },
   {
     selector:
-      "CallExpression[callee.property.name=/^(prepare|exec|query)$/]:matches([arguments.0.type='TemplateLiteral'][arguments.0.expressions.length>0], [arguments.0.type='BinaryExpression'][arguments.0.operator='+']):not([callee.object.regex], [callee.object.callee.name='RegExp'], [callee.object.name=/^(re|regex|regExp|pattern)$|(Re|Regex|RegExp|Pattern)$/])",
+      "CallExpression[callee.property.name=/^(prepare|exec|query)$/]:matches([arguments.0.type='TemplateLiteral'][arguments.0.expressions.length>0], [arguments.0.type='BinaryExpression'][arguments.0.operator='+']:not([arguments.0.left.type='Literal'][arguments.0.right.type='Literal'])):not([callee.object.regex], [callee.object.callee.name='RegExp'], [callee.object.name=/^(re|regex|regExp|pattern)$|(Re|Regex|RegExp|Pattern)$/])",
     message: "Bind SQL values as parameters, never ${} or + in the SQL text (SEC-8).",
   },
 ];
