@@ -80,16 +80,21 @@ RUST_EXPECT_CLOSE = re.compile(r"\s*\]")
 RUST_EXPECT_LINT = re.compile(r"[a-z][a-z0-9_]*(?:\s*::\s*[a-z][a-z0-9_]*)?")
 RUST_REASON_KEY = re.compile(r"reason\s*=")
 RUST_REASON = re.compile(r'reason\s*=\s*(?:"((?:[^"\\]|\\.)*)"|r(#*)"(.*?)"\2)', re.DOTALL)
-RUST_GENERICS = re.compile(r"\b(?:(?:fn|struct|enum|union|trait|type)\s+(?:r#)?\w+\s*|impl\s*|for\s*)<")
+RUST_GENERICS = re.compile(r"\b(?:(?:fn|struct|enum|union|trait|type)\s+(?:r#|\$)?\w+\s*|impl\s*|for\s*)<")
 RUST_GENERIC_PARAM = re.compile(
     r"\s*(?:#\[[^\]]*\]\s*)*(?:(?P<lifetime>'\w+)|const\s+(?P<constant>\w+)|(?:r#)?(?P<type>\w+))",
 )
 RUST_LABEL = re.compile(r"(?P<label>'\w+)\s*:\s*(?:(?:loop|while|for)\b|\{)")
+RUST_METAVARIABLE = re.compile(
+    r"(?P<metavariable>\$\w+)\s*:\s*"
+    r"(?:block|expr(?:_2021)?|ident|item|lifetime|literal|meta|pat(?:_param)?|path|stmt|tt|ty|vis)\b",
+)
 RUST_NAME_KINDS: dict[str, str] = {
     "lifetime": "lifetime",
     "constant": "const parameter",
     "type": "type parameter",
     "label": "loop label",
+    "metavariable": "macro metavariable",
 }
 OPENERS = "([{"
 CLOSERS = ")]}"
@@ -202,7 +207,7 @@ def generic_params(code: str, start: int) -> list[Span]:
 
 
 def is_single_letter(name: str) -> bool:
-    bare = name.removeprefix("'")
+    bare = name.removeprefix("'").removeprefix("$")
     return len(bare) == 1 and bare != "_"
 
 
@@ -221,6 +226,7 @@ def rust_name_findings(path: str, scan: Scan, code: str) -> list[Finding]:
         for part in generic_params(code, opening.end())
     ]
     matches.extend(RUST_LABEL.finditer(code))
+    matches.extend(RUST_METAVARIABLE.finditer(code))
     findings = (rust_name_finding(path, scan, match) for match in matches if match is not None)
     return [finding for finding in findings if finding is not None]
 

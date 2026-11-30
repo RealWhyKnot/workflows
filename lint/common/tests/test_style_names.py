@@ -75,6 +75,44 @@ class RustNameTests(RepoCase):
             ]
         )
 
+    def test_single_letter_names_in_macro_rules_are_found(self) -> None:
+        self.write(
+            "src/lib.rs",
+            lines(
+                "macro_rules! define {",
+                "    ($name:ident, $t:ty, $x:expr) => {",
+                "        pub fn $name<T>(value: $t) -> $t {",
+                "            drop($x);",
+                "            value",
+                "        }",
+                "    };",
+                "}",
+            ),
+        )
+        self.assert_findings(
+            [
+                f"src/lib.rs:2: single-letter macro metavariable $t; {SPELL}",
+                f"src/lib.rs:2: single-letter macro metavariable $x; {SPELL}",
+                f"src/lib.rs:3: single-letter type parameter T; {SPELL}",
+            ]
+        )
+
+    def test_spelled_macro_names_pass(self) -> None:
+        self.write(
+            "src/lib.rs",
+            lines(
+                "macro_rules! define {",
+                "    ($name:ident, $kind:ty $(, $rest:tt)*) => {",
+                "        pub fn $name<Item>(value: $kind) -> $crate::Wrapper<Item> {",
+                "            $crate::wrap(value, $($rest)*)",
+                "        }",
+                "    };",
+                "    ($_:expr) => {};",
+                "}",
+            ),
+        )
+        self.assert_clean()
+
     def test_spelled_names_and_wildcards_pass(self) -> None:
         self.write(
             "src/lib.rs",
