@@ -117,23 +117,31 @@ const syntax = [
     message: "Parse decimal numbers with Number() and check Number.isFinite; parseInt only for another radix.",
   },
   {
-    selector: "AssignmentExpression[left.type='MemberExpression'][left.property.name=/^(innerHTML|outerHTML)$/]",
+    selector:
+      "AssignmentExpression[left.type='MemberExpression']:matches([left.property.name=/^(innerHTML|outerHTML)$/], [left.property.value=/^(innerHTML|outerHTML)$/])",
     message: "Set text with textContent or build nodes, never innerHTML or outerHTML (SEC-3).",
   },
   {
-    selector: "CallExpression[callee.property.name='insertAdjacentHTML'], CallExpression[callee.object.name='document'][callee.property.name=/^write(ln)?$/]",
+    selector:
+      "CallExpression[callee.property.name='insertAdjacentHTML'], CallExpression[callee.property.name=/^write(ln)?$/]:matches([callee.object.name='document'], [callee.object.property.name='document'])",
     message: "No insertAdjacentHTML or document.write; use textContent or build nodes (SEC-3).",
   },
   {
     selector:
-      "ImportDeclaration[source.value=/^(node:)?child_process$/] > ImportSpecifier[imported.name=/^exec(Sync)?$/], VariableDeclarator[init.callee.name='require'][init.arguments.0.value=/^(node:)?child_process$/] > ObjectPattern > Property[key.name=/^exec(Sync)?$/], MemberExpression[object.name=/^(child_process|childProcess)$/][property.name=/^exec(Sync)?$/]",
+      "ImportDeclaration[source.value=/^(node:)?child_process$/] > ImportSpecifier[imported.name=/^exec(Sync)?$/], VariableDeclarator:matches([init.callee.name='require'][init.arguments.0.value=/^(node:)?child_process$/], [init.argument.source.value=/^(node:)?child_process$/], [init.source.value=/^(node:)?child_process$/]) > ObjectPattern > Property[key.name=/^exec(Sync)?$/], MemberExpression[property.name=/^exec(Sync)?$/]:matches([object.name=/^(child_process|childProcess)$/], [object.callee.name='require'][object.arguments.0.value=/^(node:)?child_process$/], [object.argument.source.value=/^(node:)?child_process$/])",
     message: "Start programs with spawn or execFile and an argument array, never exec or execSync (SEC-9).",
+  },
+  {
+    selector:
+      "ImportDeclaration[source.value=/^(node:)?child_process$/] > :matches(ImportNamespaceSpecifier, ImportDefaultSpecifier), VariableDeclarator[id.type='Identifier']:matches([init.callee.name='require'][init.arguments.0.value=/^(node:)?child_process$/], [init.argument.source.value=/^(node:)?child_process$/], [init.source.value=/^(node:)?child_process$/])",
+    message: "Import spawn or execFile from child_process by name so exec stays out of reach (SEC-9).",
   },
   { selector: "Property[key.name='shell'][value.value=true]", message: "No shell: true; pass the program and an argument array (SEC-9)." },
   { selector: "Property[key.name='rejectUnauthorized'][value.value=false]", message: "Certificate checks stay on (SEC-32)." },
   {
-    selector: "CallExpression[callee.property.name=/^(prepare|exec)$/][arguments.0.type='TemplateLiteral'][arguments.0.expressions.length>0]",
-    message: "Bind SQL values as parameters, never ${} in the SQL text (SEC-8).",
+    selector:
+      "CallExpression[callee.property.name=/^(prepare|exec|query)$/]:matches([arguments.0.type='TemplateLiteral'][arguments.0.expressions.length>0], [arguments.0.type='BinaryExpression'][arguments.0.operator='+']):not([callee.object.regex], [callee.object.callee.name='RegExp'], [callee.object.name=/^(re|regex|regExp|pattern)$|(Re|Regex|RegExp|Pattern)$/])",
+    message: "Bind SQL values as parameters, never ${} or + in the SQL text (SEC-8).",
   },
 ];
 const defaultExports = [
@@ -383,6 +391,7 @@ export default defineConfig(
           languageOptions: { parserOptions: { parser: tseslint.parser, projectService: false, project: true } },
           rules: {
             "no-restricted-syntax": ["error", ...syntax, ...astroStyle],
+            "astro/no-set-html-directive": "error",
             "astro/no-unused-css-selector": "error",
           },
         },

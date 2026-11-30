@@ -32,9 +32,223 @@ const cases = [
   { name: "nested assertion in const object", expression: "{ nested: { value: 1 } as Foo } as const", expected: 1 },
   { name: "assertion before satisfies", expression: "{ value: 1 } as Foo satisfies Foo", expected: 1 },
 ];
+const html = "innerHTML or outerHTML";
+const adjacent = "No insertAdjacentHTML";
+const exec = "never exec or execSync";
+const byName = "child_process by name";
+const shell = "No shell: true";
+const certificates = "Certificate checks";
+const sql = "Bind SQL values";
+const security = [
+  { name: "innerHTML assignment", code: "el.innerHTML = text;", match: html, expected: 1 },
+  { name: "outerHTML assignment", code: "el.outerHTML = text;", match: html, expected: 1 },
+  { name: "innerHTML append", code: "el.innerHTML += text;", match: html, expected: 1 },
+  { name: "computed innerHTML", code: 'el["innerHTML"] = text;', match: html, expected: 1 },
+  { name: "computed outerHTML", code: 'el["outerHTML"] = text;', match: html, expected: 1 },
+  { name: "textContent assignment", code: "el.textContent = text;", match: html, expected: 0 },
+  { name: "innerHTML read", code: "export const markup = el.innerHTML;", match: html, expected: 0 },
+  { name: "insertAdjacentHTML", code: 'el.insertAdjacentHTML("beforeend", text);', match: adjacent, expected: 1 },
+  { name: "insertAdjacentText", code: 'el.insertAdjacentText("beforeend", text);', match: adjacent, expected: 0 },
+  { name: "document.write", code: "document.write(text);", match: adjacent, expected: 1 },
+  { name: "document.writeln", code: "document.writeln(text);", match: adjacent, expected: 1 },
+  { name: "window.document.write", code: "window.document.write(text);", match: adjacent, expected: 1 },
+  { name: "stream write", code: "stream.write(text);", match: adjacent, expected: 0 },
+  {
+    name: "named exec import",
+    code: 'import { exec } from "node:child_process"; exec(text);',
+    match: exec,
+    expected: 1,
+  },
+  {
+    name: "named execSync import",
+    code: 'import { execSync } from "child_process"; execSync(text);',
+    match: exec,
+    expected: 1,
+  },
+  {
+    name: "named spawn import",
+    code: 'import { spawn, execFile } from "node:child_process"; spawn(text, []); execFile(text, []);',
+    match: exec,
+    expected: 0,
+  },
+  {
+    name: "named spawn import by name",
+    code: 'import { spawn } from "node:child_process"; spawn(text, []);',
+    match: byName,
+    expected: 0,
+  },
+  { name: "exec from another module", code: 'import { exec } from "./exec"; exec(text);', match: exec, expected: 0 },
+  {
+    name: "namespace import",
+    code: 'import * as cp from "node:child_process"; cp.exec(text);',
+    match: byName,
+    expected: 1,
+  },
+  { name: "default import", code: 'import cp from "child_process"; cp.exec(text);', match: byName, expected: 1 },
+  {
+    name: "namespace import of another module",
+    code: 'import * as path from "node:path"; path.join(text);',
+    match: byName,
+    expected: 0,
+  },
+  {
+    name: "dynamic import exec",
+    code: 'const { exec } = await import("node:child_process"); exec(text);',
+    match: exec,
+    expected: 1,
+  },
+  {
+    name: "dynamic import execSync",
+    code: 'const { execSync } = await import("child_process"); execSync(text);',
+    match: exec,
+    expected: 1,
+  },
+  {
+    name: "dynamic import execFile",
+    code: 'const { execFile } = await import("node:child_process"); execFile(text, []);',
+    match: exec,
+    expected: 0,
+  },
+  {
+    name: "dynamic import whole module",
+    code: 'const cp = await import("node:child_process"); cp.spawn(text, []);',
+    match: byName,
+    expected: 1,
+  },
+  {
+    name: "dynamic import member exec",
+    code: '(await import("node:child_process")).exec(text);',
+    match: exec,
+    expected: 1,
+  },
+  {
+    name: "require destructure exec",
+    code: 'const { exec } = require("child_process"); exec(text);',
+    match: exec,
+    expected: 1,
+  },
+  {
+    name: "require destructure spawn",
+    code: 'const { spawn } = require("node:child_process"); spawn(text, []);',
+    match: exec,
+    expected: 0,
+  },
+  {
+    name: "require whole module",
+    code: 'const cp = require("child_process"); cp.spawn(text, []);',
+    match: byName,
+    expected: 1,
+  },
+  { name: "require member exec", code: 'require("child_process").exec(text);', match: exec, expected: 1 },
+  { name: "require member execSync", code: 'require("node:child_process").execSync(text);', match: exec, expected: 1 },
+  { name: "require member spawn", code: 'require("child_process").spawn(text, []);', match: exec, expected: 0 },
+  { name: "child_process member exec", code: "child_process.exec(text);", match: exec, expected: 1 },
+  { name: "regex exec is not child_process", code: "pattern.exec(text);", match: exec, expected: 0 },
+  { name: "shell true", code: "run(text, [], { shell: true });", match: shell, expected: 1 },
+  { name: "shell false", code: "run(text, [], { shell: false });", match: shell, expected: 0 },
+  { name: "shell path", code: 'run(text, [], { shell: "/bin/bash" });', match: shell, expected: 0 },
+  {
+    name: "rejectUnauthorized false",
+    code: "run(text, [], { rejectUnauthorized: false });",
+    match: certificates,
+    expected: 1,
+  },
+  {
+    name: "rejectUnauthorized true",
+    code: "run(text, [], { rejectUnauthorized: true });",
+    match: certificates,
+    expected: 0,
+  },
+  { name: "prepare template value", code: "db.prepare(`SELECT * FROM t WHERE id = ${id}`);", match: sql, expected: 1 },
+  { name: "exec template value", code: "db.exec(`DELETE FROM t WHERE id = ${id}`);", match: sql, expected: 1 },
+  { name: "query template value", code: "db.query(`SELECT * FROM t WHERE id = ${id}`);", match: sql, expected: 1 },
+  { name: "prepare concatenation", code: 'db.prepare("SELECT * FROM t WHERE id = " + id);', match: sql, expected: 1 },
+  {
+    name: "exec concatenation",
+    code: 'db.exec("DELETE FROM t WHERE name = \'" + text + "\'");',
+    match: sql,
+    expected: 1,
+  },
+  {
+    name: "inline IN list",
+    code: 'db.prepare(`SELECT * FROM t WHERE id IN (${ids.map(() => "?").join(",")})`);',
+    match: sql,
+    expected: 1,
+  },
+  { name: "prepare plain string", code: 'db.prepare("SELECT * FROM t WHERE id = ?");', match: sql, expected: 0 },
+  {
+    name: "prepare template without values",
+    code: "db.prepare(`SELECT * FROM t WHERE id = ?`);",
+    match: sql,
+    expected: 0,
+  },
+  {
+    name: "placeholder helper const",
+    code: "const query = `SELECT * FROM t WHERE id IN (${placeholders(ids.length)})`; db.prepare(query);",
+    match: sql,
+    expected: 0,
+  },
+  { name: "regex literal exec", code: "/a(b)/.exec(`${text}`);", match: sql, expected: 0 },
+  { name: "regex variable exec", code: "re.exec(`${text}`);", match: sql, expected: 0 },
+  { name: "named pattern exec", code: 'namePattern.exec("a" + text);', match: sql, expected: 0 },
+  { name: "new RegExp exec", code: 'new RegExp("a").exec(`${text}`);', match: sql, expected: 0 },
+  { name: "eval", code: "eval(text);", rule: "no-eval", expected: 1 },
+  { name: "no eval", code: "JSON.parse(text);", rule: "no-eval", expected: 0 },
+  { name: "new Function", code: 'new Function("a", "return a");', rule: "no-new-func", expected: 1 },
+  { name: "Function call", code: 'Function("return 1");', rule: "no-new-func", expected: 1 },
+  { name: "arrow function", code: "export const identity = (a: string) => a;", rule: "no-new-func", expected: 0 },
+  { name: "javascript URL", code: 'location.href = "javascript:void(0)";', rule: "no-script-url", expected: 1 },
+  { name: "https URL", code: 'location.href = "https://example.com/";', rule: "no-script-url", expected: 0 },
+];
+const declarations = [
+  "declare const el: HTMLElement;",
+  "declare const text: string;",
+  "declare const id: number;",
+  "declare const ids: number[];",
+  "declare const db: { prepare(sql: string): unknown; exec(sql: string): unknown; query(sql: string): unknown };",
+  "declare const stream: { write(chunk: string): void };",
+  "declare const re: RegExp;",
+  "declare const pattern: RegExp;",
+  "declare const namePattern: RegExp;",
+  "declare const child_process: { exec(command: string): void };",
+  "declare function run(command: string, args: string[], options: object): void;",
+  "declare function placeholders(count: number): string;",
+].join(" ");
 const files = ["lint-snippet.ts", "lint-snippet.config.ts", "tests/lint-snippet.test.ts"];
 const configs = ["lint/typescript/eslint.config.mjs", "eslint.config.mjs"];
 const failures = [];
+for (const config of configs) {
+  const sweep = new ESLint({
+    overrideConfigFile: config,
+    overrideConfig: {
+      files: ["**/*.ts"],
+      languageOptions: {
+        parserOptions: {
+          tsconfigRootDir: process.cwd(),
+          projectService: { allowDefaultProject: [...files, "lint-guards.*", "lint-security.ts"] },
+        },
+      },
+    },
+  });
+  for (const test of security) {
+    const name = `${config}: security: ${test.name}`;
+    const code = `${declarations}\n${test.code}\nexport {};\n`;
+    const [result] = await sweep.lintText(code, { filePath: "lint-security.ts" });
+    try {
+      assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
+      const matches = (message) =>
+        test.rule
+          ? message.ruleId === test.rule
+          : message.ruleId === "no-restricted-syntax" && message.message.includes(test.match);
+      const reports = result.messages.filter(matches);
+      assert.equal(reports.length, test.expected, JSON.stringify(result.messages));
+      process.stdout.write(`ok ${name}\n`);
+    } catch (error) {
+      failures.push(name);
+      process.stderr.write(`FAIL ${name}: ${error.message}\n`);
+    }
+  }
+}
 for (const config of configs) {
   const eslint = new ESLint({
     overrideConfigFile: config,
@@ -122,6 +336,7 @@ for (const config of configs) {
 }
 assert.equal(failures.length, 0, `${failures.length} TypeScript syntax checks failed.`);
 process.stdout.write(`All ${configs.length * files.length * cases.length} TypeScript syntax checks passed.\n`);
+process.stdout.write(`All ${configs.length * security.length} security selector checks passed.\n`);
 process.stdout.write("All 128 lint guard checks passed.\n");
 '@
 

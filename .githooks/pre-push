@@ -2,11 +2,39 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
+die() {
+  printf 'pre-push: %s\n' "$1" >&2
+  exit 1
+}
+
+run_pwsh() {
+  local status=0
+  timeout 600 pwsh -NoProfile -File "$@" || status=$?
+  if ((status == 127)); then
+    printf 'pre-push: pwsh exited 127 before %s ran, trying once more.\n' "$1" >&2
+    status=0
+    timeout 600 pwsh -NoProfile -File "$@" || status=$?
+  fi
+  if ((status == 127)); then
+    printf 'pre-push: pwsh at %s did not start (exit 127). Run "pwsh -NoProfile -Command exit" here to see why.\n' \
+      "${pwsh_path}" >&2
+  fi
+  return "${status}"
+}
+
 root=$(git rev-parse --show-toplevel)
 cd "${root}"
+pwsh_path=$(command -v pwsh) || die 'pwsh is not on PATH. Install PowerShell 7.4 or newer.'
+logs=$(mktemp -d)
+trap 'wait; rm -rf -- "${logs}"' EXIT
+run_pwsh .github/lint/Invoke-PSLint.ps1 >"${logs}/Invoke-PSLint" 2>&1 &
+pslint=$!
+run_pwsh .github/Invoke-Tests.ps1 >"${logs}/Invoke-Tests" 2>&1 &
+pstests=$!
+timeout 300 uv run --frozen python -B -m unittest discover -s lint/common/tests -t . >"${logs}/lint-common-tests" 2>&1 &
+pytests=$!
 uv run --frozen python -B .github/lint/style_check.py
 bash .github/lint/repo_checks.sh
-timeout 600 pwsh -NoProfile -File .github/lint/Invoke-PSLint.ps1
 uv run --frozen ruff format --check .
 uv run --frozen ruff check --ignore-noqa .
 uv run --frozen pyright --warnings .github/lint lint/common lint/python/.github/lint
@@ -20,7 +48,16 @@ timeout 600 dotnet build Workflows.slnx -c Release --no-restore
 timeout 600 dotnet test Workflows.slnx -c Release --no-build
 timeout 600 dotnet run .github/lint/CSharpStyle.cs -- .
 bash .github/lint/check-shell
-timeout 600 pwsh -NoProfile -File .github/Invoke-Tests.ps1
-timeout 180 uv run --frozen python -B -m unittest discover -s lint/common/tests -t .
-cd lint/python/.github/lint
-timeout 180 uv run --frozen python -B -m unittest discover -s selftest -t .
+(cd lint/python/.github/lint && timeout 180 uv run --frozen python -B -m unittest discover -s selftest -t .)
+failed=0
+for job in "Invoke-PSLint:${pslint}" "Invoke-Tests:${pstests}" "lint-common-tests:${pytests}"; do
+  name=${job%%:*}
+  status=0
+  wait "${job##*:}" || status=$?
+  cat "${logs}/${name}"
+  if ((status != 0)); then
+    printf 'pre-push: %s failed with exit code %d.\n' "${name}" "${status}" >&2
+    failed=1
+  fi
+done
+((failed == 0)) || exit 1

@@ -10,11 +10,31 @@ $root = Split-Path -Parent $PSScriptRoot
 $files = @(git -C $root ls-files -- '*Test-*.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'Could not list the PowerShell tests.' }
 if ($files.Count -eq 0) { throw 'No PowerShell tests were found.' }
+$pwsh = [Environment]::ProcessPath
+$throttle = [Math]::Max(2, [Math]::Floor([Environment]::ProcessorCount / 2))
+$run = {
+    param([string] $Pwsh, [string] $Path)
+    $quiet = {
+        param([string] $Exe, [string] $File)
+        $ErrorActionPreference = 'Continue'
+        & $Exe -NoProfile -File $File 2>&1
+    }
+    $lines = & $quiet $Pwsh $Path
+    $code = $LASTEXITCODE
+    [pscustomobject]@{ Lines = @(foreach ($line in @($lines)) { "$line" }); Code = $code }
+}
+$jobs = @(foreach ($file in $files) {
+        Start-ThreadJob -ThrottleLimit $throttle -ScriptBlock $run -ArgumentList $pwsh, (Join-Path $root $file)
+    })
 $failures = [System.Collections.Generic.List[string]]::new()
-foreach ($file in $files) {
-    $path = Join-Path $root $file
-    & pwsh -NoProfile -File $path
-    if ($LASTEXITCODE -ne 0) { $failures.Add($file) }
+for ($index = 0; $index -lt $files.Count; $index++) {
+    $result = @(Receive-Job -Job $jobs[$index] -Wait -AutoRemoveJob)
+    if ($result.Count -ne 1) {
+        $failures.Add($files[$index])
+        continue
+    }
+    foreach ($line in $result[0].Lines) { [Console]::Out.WriteLine($line) }
+    if ($result[0].Code -ne 0) { $failures.Add($files[$index]) }
 }
 if ($failures.Count -gt 0) {
     [Console]::Error.WriteLine("Failed: $($failures -join ', ')")
