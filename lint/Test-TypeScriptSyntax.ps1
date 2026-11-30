@@ -39,6 +39,7 @@ const byName = "child_process by name";
 const shell = "No shell: true";
 const certificates = "Certificate checks";
 const sql = "Bind SQL values";
+const names = "single letters";
 const security = [
   { name: "innerHTML assignment", code: "el.innerHTML = text;", match: html, expected: 1 },
   { name: "outerHTML assignment", code: "el.outerHTML = text;", match: html, expected: 1 },
@@ -216,6 +217,55 @@ const security = [
   { name: "regex variable exec", code: "re.exec(`${text}`);", match: sql, expected: 0 },
   { name: "named pattern exec", code: 'namePattern.exec("a" + text);', match: sql, expected: 0 },
   { name: "new RegExp exec", code: 'new RegExp("a").exec(`${text}`);', match: sql, expected: 0 },
+  { name: "single-letter const", code: "export const x = 1;", rule: "id-length", expected: 1 },
+  { name: "two-letter const", code: "export const id = 1;", rule: "id-length", expected: 0 },
+  {
+    name: "single-letter parameter",
+    code: "export const next = [1].map((v) => v + 1);",
+    rule: "id-length",
+    expected: 1,
+  },
+  {
+    name: "single-letter catch",
+    code: "try { run(text, [], {}); } catch (e) { run(String(e), [], {}); }",
+    rule: "id-length",
+    expected: 1,
+  },
+  {
+    name: "single-letter loop counter",
+    code: "for (let i = 0; i < 2; i += 1) run(text, [], {});",
+    rule: "id-length",
+    expected: 1,
+  },
+  {
+    name: "single-letter destructure",
+    code: "const [a] = ids; run(String(a), [], {});",
+    rule: "id-length",
+    expected: 1,
+  },
+  { name: "single-letter class field", code: "export class Point { x = 1; }", rule: "id-length", expected: 1 },
+  { name: "external property key", code: "run(text, [], { x: 1 });", rule: "id-length", expected: 0 },
+  { name: "type parameter", code: "export type Box<T> = { value: T };", match: names, expected: 1 },
+  { name: "spelled type parameter", code: "export type Box<Item> = { value: Item };", match: names, expected: 0 },
+  { name: "type alias", code: "export type T = string;", match: names, expected: 1 },
+  { name: "interface", code: "export interface I { value: number }", match: names, expected: 1 },
+  { name: "function type parameter", code: "export type Handler = (e: Event) => void;", match: names, expected: 1 },
+  {
+    name: "spelled function type parameter",
+    code: "export type Handler = (event: Event) => void;",
+    match: names,
+    expected: 0,
+  },
+  {
+    name: "method signature parameter",
+    code: "export type Api = { send(m: string): void };",
+    match: names,
+    expected: 1,
+  },
+  { name: "index signature key", code: "export type Table = { [k: string]: number };", match: names, expected: 1 },
+  { name: "declared function", code: "declare function f(a: string): void;", match: names, expected: 2 },
+  { name: "enum and member", code: "export enum E { A }", match: names, expected: 2 },
+  { name: "type property", code: "export type Point = { x: number };", match: names, expected: 0 },
   { name: "eval", code: "eval(text);", rule: "no-eval", expected: 1 },
   { name: "no eval", code: "JSON.parse(text);", rule: "no-eval", expected: 0 },
   { name: "new Function", code: 'new Function("a", "return a");', rule: "no-new-func", expected: 1 },

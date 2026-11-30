@@ -143,6 +143,11 @@ const syntax = [
       "CallExpression[callee.property.name=/^(prepare|exec|query)$/]:matches([arguments.0.type='TemplateLiteral'][arguments.0.expressions.length>0], [arguments.0.type='BinaryExpression'][arguments.0.operator='+']:not([arguments.0.left.type='Literal'][arguments.0.right.type='Literal'])):not([callee.object.regex], [callee.object.callee.name='RegExp'], [callee.object.name=/^(re|regex|regExp|pattern)$|(Re|Regex|RegExp|Pattern)$/])",
     message: "Bind SQL values as parameters, never ${} or + in the SQL text (SEC-8).",
   },
+  {
+    selector:
+      ":matches(TSTypeParameter > Identifier.name, :matches(TSTypeAliasDeclaration, TSInterfaceDeclaration, TSEnumDeclaration, TSEnumMember, TSModuleDeclaration, TSDeclareFunction) > Identifier.id, :matches(TSFunctionType, TSConstructorType, TSMethodSignature, TSCallSignatureDeclaration, TSConstructSignatureDeclaration, TSDeclareFunction, TSEmptyBodyFunctionExpression, TSIndexSignature) > Identifier.params, TSIndexSignature > Identifier.parameters)[name=/^.$/u]",
+    message: "Spell the name out; single letters aren't names (GEN-8).",
+  },
 ];
 const defaultExports = [
   { selector: "ExportDefaultDeclaration, TSExportAssignment, ExportSpecifier[exported.name='default']", message: "Named exports only (TS-3)." },
@@ -283,6 +288,7 @@ export default defineConfig(
     rules: {
       eqeqeq: ["error", "smart"],
       "guard-for-in": "error",
+      "id-length": ["error", { min: 2, properties: "never" }],
       "max-lines": ["error", { max: 600, skipBlankLines: false, skipComments: false }],
       "no-eval": "error",
       "no-new-func": "error",

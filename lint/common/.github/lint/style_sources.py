@@ -97,6 +97,7 @@ CPP_SUPPRESSION = re.compile(
 CPP_STRING = re.compile(r"""'(?:[^'\\\n]|\\[^'\n]{1,8})'|"(?:[^"\\\n]|\\.)*\"""")
 GENERATED_NAME = re.compile(r"\.(?:g|g\.i|generated)\.cs$|(?:^|/)TemporaryGeneratedFile_[^/]*\.cs$", re.IGNORECASE)
 DESIGNER_NAME = re.compile(r"\.designer\.cs$", re.IGNORECASE)
+DASHES: dict[str, str] = {"\N{EN DASH}": "en dash (U+2013)", "\N{EM DASH}": "em dash (U+2014)"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,3 +318,14 @@ def check_generated(path: str, tracked: frozenset[str]) -> list[Finding]:
     if match and path[: match.start()] + ".cs" not in tracked:
         return [Finding(path, 0, "Designer.cs with no same-name .cs, so analyzers skip it (GEN-4)")]
     return []
+
+
+def check_dashes(path: str, text: str) -> list[Finding]:
+    if "\0" in text:
+        return []
+    return [
+        Finding(path, number, f"{name}; use a hyphen, comma or colon, or an escape in code")
+        for number, line in enumerate(text.splitlines(), 1)
+        for dash, name in DASHES.items()
+        if dash in line
+    ]

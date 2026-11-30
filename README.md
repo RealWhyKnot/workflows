@@ -742,7 +742,8 @@ Install-Lint stops on a repeated table. Any other `.local.toml`, `gitleaks.local
 error.
 
 `style_check.py` and the `style_*.py` modules beside it check things the linters can't: comments and
-inline suppressions in Rust, C# and Python; source files over 600 lines; Sass, Less and Stylus
+inline suppressions in Rust, C# and Python; source files over 600 lines; literal en and em dashes in
+any tracked text file outside the vendored paths (escapes such as `\N{EN DASH}` are fine); Sass, Less and Stylus
 files; committed generated C#; crates that don't inherit `[workspace.lints]`; lint or format configs
 below the repo root or inside project files, and checker files outside `.github/lint/`. Run it from
 the repo root with Python 3.11+. `-B` keeps `__pycache__` out of the repo.

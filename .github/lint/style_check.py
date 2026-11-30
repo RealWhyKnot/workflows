@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from style_configs import LINT_DIR, check_config
 from style_imports import check_imports
 from style_scan import Finding
-from style_sources import RustExpect, check_generated, check_source, language_of, rust_expects
+from style_sources import RustExpect, check_dashes, check_generated, check_source, language_of, rust_expects
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -231,6 +231,7 @@ def check_repo(root: Path, vendored: VendoredPaths) -> list[Finding]:
             findings.append(Finding(path, 0, f"can't read: {error.strerror}"))
             continue
         findings.extend(check_source(path, text))
+        findings.extend(check_dashes(path, text))
         if language_of(path, text) == "python":
             python[path] = text
     findings.extend(check_imports(python))
