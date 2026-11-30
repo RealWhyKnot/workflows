@@ -114,7 +114,7 @@ class SourceTests(RepoCase):
         self.write(
             "src/lib.rs",
             lines(
-                "pub fn first<'a>(items: &'a [u8]) -> &'a u8 {",
+                "pub fn first<'items>(items: &'items [u8]) -> &'items u8 {",
                 "    let r#type = 0;",
                 "    &items[r#type]",
                 "}",
