@@ -47,7 +47,7 @@ run_pwsh .github/lint/Invoke-PSLint.ps1 >"${logs}/Invoke-PSLint" 2>&1 &
 pslint=$!
 run_pwsh .github/Invoke-Tests.ps1 >"${logs}/Invoke-Tests" 2>&1 &
 pstests=$!
-timeout 300 uv run --frozen python -B -m unittest discover -s lint/common/tests -t . >"${logs}/lint-common-tests" 2>&1 &
+timeout 300 uv run --frozen python -B -m lint.common.tests >"${logs}/lint-common-tests" 2>&1 &
 pytests=$!
 uv run --frozen python -B .github/lint/style_check.py
 bash .github/lint/repo_checks.sh

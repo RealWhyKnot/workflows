@@ -148,7 +148,7 @@ jobs:
           uv run --frozen python -I .github/lint/pystyle.py
 
       - name: Test common checks
-        run: timeout 180 uv run --frozen python -B -m unittest discover -s lint/common/tests -t .
+        run: timeout 180 uv run --frozen python -B -m lint.common.tests
 
       - name: Test Python checks
         working-directory: lint/python/.github/lint
