@@ -140,6 +140,13 @@ class RepoChecksTests(RepoCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stderr, ".github/lint/vendored-paths.txt is missing. Run Install-Lint again.\n")
 
+    def test_invalid_vendored_entry_is_a_setup_error(self) -> None:
+        self.write(".github/lint/vendored-paths.txt", lines("vendor/", "third_party"))
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "Invalid vendored path: third_party. Run Install-Lint again.\n")
+        self.assertFalse(self.log.exists())
+
     def test_tools_for_missing_file_kinds_are_optional(self) -> None:
         for name in ("actionlint", "zizmor", "cargo", "cargo-deny"):
             (self.bin / name).unlink()
