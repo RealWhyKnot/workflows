@@ -16,6 +16,7 @@ try {
     $build = & dotnet build $source --output $binary 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Could not build the checker: $($build -join "`n")" }
     $assembly = Join-Path $binary 'CSharpStyle.dll'
+    $repository = Join-Path $sandbox 'cases'
     $cases = @(
         foreach ($package in @('Microsoft.NET.ILLink.Tasks', 'Microsoft.DotNet.ILCompiler', 'Example.Library')) {
             foreach ($roll in @('disable', 'latestFeature')) {
@@ -40,29 +41,24 @@ try {
         }
     )
     $index = 0
+    $untracked = [System.Collections.Generic.List[string]]::new()
     foreach ($case in $cases) {
         $index++
-        $root = Join-Path $sandbox "case-$index"
-        $null = [IO.Directory]::CreateDirectory((Join-Path $root '.github/lint'))
+        $case.Unity = $false
+        $case.Root = Join-Path $repository "case-$index"
+        $null = [IO.Directory]::CreateDirectory((Join-Path $case.Root '.github/lint'))
         foreach ($file in @('App.slnx', 'Directory.Build.props', '.editorconfig', '.gitattributes')) {
-            [IO.File]::WriteAllText((Join-Path $root $file), '')
+            [IO.File]::WriteAllText((Join-Path $case.Root $file), '')
         }
-        [IO.File]::WriteAllText((Join-Path $root '.github/lint/vendored-paths.txt'), "vendor/`n/external/`n")
+        [IO.File]::WriteAllText((Join-Path $case.Root '.github/lint/vendored-paths.txt'), "vendor/`n/external/`n")
         $globalJson = @{ sdk = @{ version = $case.Version; rollForward = $case.Roll } } | ConvertTo-Json -Depth 2
-        [IO.File]::WriteAllText((Join-Path $root 'global.json'), $globalJson)
-        $null = & git -C $root init -q
-        if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the test repository.' }
-        $null = & git -C $root add -- .
-        if ($LASTEXITCODE -ne 0) { throw 'Could not index the test configuration.' }
-        $lockPath = Join-Path $root $case.Path
+        [IO.File]::WriteAllText((Join-Path $case.Root 'global.json'), $globalJson)
+        $lockPath = Join-Path $case.Root $case.Path
         $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $lockPath))
         $dependency = @{ $case.Package = @{ type = 'Direct'; resolved = '10.0.3' } }
         $packages = @{ version = 1; dependencies = @{ 'net10.0' = $dependency } }
         [IO.File]::WriteAllText($lockPath, ($packages | ConvertTo-Json -Depth 5))
-        if ($case.Tracked) {
-            $null = & git -C $root add -- $case.Path
-            if ($LASTEXITCODE -ne 0) { throw 'Could not index the test lock file.' }
-        }
+        if (-not $case.Tracked) { $untracked.Add(":(exclude)case-$index/$($case.Path)") }
         $expected = ''
         if ($case.Implicit -and ($case.Roll -ne 'disable' -or $case.Version -ne '10.0.203')) {
             $expected = "global.json(1,1): CS-24 packages.lock.json has $($case.Package); " +
@@ -70,15 +66,9 @@ try {
         } elseif (-not $case.Implicit -and $case.Roll -ne 'latestFeature') {
             $expected = 'global.json(1,1): CS-24 pin sdk.version 10.x with rollForward latestFeature'
         }
-        $output = & dotnet $assembly $root 2>&1
-        $code = $LASTEXITCODE
-        $actual = ($output -join "`n").Trim()
-        $expectedCode = if ($expected) { 1 } else { 0 }
-        $name = "$($case.Package), $($case.Roll), $($case.Version), $($case.Path)"
-        if ($code -ne $expectedCode -or $actual -cne $expected) {
-            throw "$name expected exit $expectedCode and '$expected'; got exit $code and '$actual'"
-        }
-        Write-Host "ok $name"
+        $case.Expected = $expected
+        $case.ExpectedCode = if ($expected) { 1 } else { 0 }
+        $case.Name = "$($case.Package), $($case.Roll), $($case.Version), $($case.Path)"
     }
     $unityCases = @(
         @{
@@ -157,25 +147,41 @@ try {
     )
     foreach ($case in $unityCases) {
         $index++
-        $root = Join-Path $sandbox "case-$index"
-        $null = [IO.Directory]::CreateDirectory((Join-Path $root '.github/lint'))
-        $null = [IO.Directory]::CreateDirectory((Join-Path $root 'ProjectSettings'))
-        [IO.File]::WriteAllText((Join-Path $root '.github/lint/vendored-paths.txt'), '')
-        [IO.File]::WriteAllText((Join-Path $root 'ProjectSettings/ProjectVersion.txt'), '2022.3.22f1')
+        $case.Unity = $true
+        $case.Root = Join-Path $repository "case-$index"
+        $null = [IO.Directory]::CreateDirectory((Join-Path $case.Root '.github/lint'))
+        $null = [IO.Directory]::CreateDirectory((Join-Path $case.Root 'ProjectSettings'))
+        [IO.File]::WriteAllText((Join-Path $case.Root '.github/lint/vendored-paths.txt'), '')
+        [IO.File]::WriteAllText((Join-Path $case.Root 'ProjectSettings/ProjectVersion.txt'), '2022.3.22f1')
         $code = 'record SquishProblem(string Message, object Context); class Sample { ' + $case.Code + ' }'
-        [IO.File]::WriteAllText((Join-Path $root 'Sample.cs'), $code)
-        $null = & git -C $root init -q
-        if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the Unity test repository.' }
-        $null = & git -C $root add -- .
-        if ($LASTEXITCODE -ne 0) { throw 'Could not index the Unity test source.' }
-        $output = & dotnet $assembly $root 2>&1
-        $exitCode = $LASTEXITCODE
-        $actual = ($output -join "`n").Trim()
-        $expectedCode = if ($case.Finding) { 1 } else { 0 }
-        $diagnostic = '^Sample.cs\(1,\d+\): CS-14 log exceptions with Debug\.LogException\(ex, context\)$'
-        $isMatch = if ($case.Finding) { $actual -cmatch $diagnostic } else { $actual -ceq '' }
-        if ($exitCode -ne $expectedCode -or -not $isMatch) {
-            throw "$($case.Name) expected exit $expectedCode; got exit $exitCode and '$actual'"
+        [IO.File]::WriteAllText((Join-Path $case.Root 'Sample.cs'), $code)
+        $case.ExpectedCode = if ($case.Finding) { 1 } else { 0 }
+    }
+    $null = & git -C $repository init -q --template=
+    if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the test repository.' }
+    $null = & git -C $repository add -- . @untracked
+    if ($LASTEXITCODE -ne 0) { throw 'Could not index the test cases.' }
+    $throttle = [Math]::Max(2, [Math]::Floor([Environment]::ProcessorCount / 2))
+    $allCases = @($cases) + @($unityCases)
+    $check = {
+        param([string] $Assembly, [string] $Root)
+        $output = & dotnet $Assembly $Root 2>&1
+        [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($output -join "`n").Trim() }
+    }
+    $jobs = @(foreach ($case in $allCases) {
+            Start-ThreadJob -ThrottleLimit $throttle -ScriptBlock $check -ArgumentList $assembly, $case.Root
+        })
+    $results = @(foreach ($job in $jobs) { Receive-Job -Job $job -Wait -AutoRemoveJob })
+    $diagnostic = '^Sample.cs\(1,\d+\): CS-14 log exceptions with Debug\.LogException\(ex, context\)$'
+    for ($position = 0; $position -lt $allCases.Count; $position++) {
+        $case = $allCases[$position]
+        $result = $results[$position]
+        $isMatch = if (-not $case.Unity) { $result.Text -ceq $case.Expected }
+        elseif ($case.Finding) { $result.Text -cmatch $diagnostic }
+        else { $result.Text -ceq '' }
+        if ($result.Code -ne $case.ExpectedCode -or -not $isMatch) {
+            $wanted = "exit $($case.ExpectedCode) and '$($case.Expected)'"
+            throw "$($case.Name) expected $wanted; got exit $($result.Code) and '$($result.Text)'"
         }
         Write-Host "ok $($case.Name)"
     }
