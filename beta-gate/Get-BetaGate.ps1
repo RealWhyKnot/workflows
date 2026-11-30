@@ -98,19 +98,27 @@ if ($Base) {
     }
 }
 
-$log = @(& git log --no-merges --format=%H%x09%s "$Base..HEAD")
+$marker = [char]1
+$log = @(& git log --no-merges --no-renames --root --name-only --format=%x01%H%x09%s "$Base..HEAD")
 if ($LASTEXITCODE -ne 0) { throw "git log $Base..HEAD failed ($LASTEXITCODE)" }
+$commits = [System.Collections.Generic.List[object]]::new()
+foreach ($line in $log | Where-Object { $_ }) {
+    if ($line.StartsWith($marker)) {
+        $sha, $subject = $line.Substring(1) -split "`t", 2
+        $files = [System.Collections.Generic.List[string]]::new()
+        $commits.Add([pscustomobject]@{ Sha = $sha; Subject = $subject; Files = $files })
+    } elseif ($commits.Count -gt 0) {
+        $commits[$commits.Count - 1].Files.Add($line)
+    }
+}
 
 $typeRegex = '^([A-Za-z]+)(\([^)]*\))?(!)?: '
 $hasShippableChanges = $false
 Write-Host "Commits since ${Base}:"
-foreach ($line in $log | Where-Object { $_ }) {
-    $sha, $subject = $line -split "`t", 2
-    $short = $sha.Substring(0, 7)
-
-    $files = @(& git diff-tree --root --no-commit-id --name-only -r "$sha")
-    if ($LASTEXITCODE -ne 0) { throw "git diff-tree $sha failed ($LASTEXITCODE)" }
-    $functional = @($files | Where-Object { $file = $_; -not ($ignore | Where-Object { $_.IsMatch($file) }) })
+foreach ($commit in $commits) {
+    $subject = $commit.Subject
+    $short = $commit.Sha.Substring(0, 7)
+    $functional = @($commit.Files | Where-Object { $file = $_; -not ($ignore | Where-Object { $_.IsMatch($file) }) })
 
     $reason = $null
     if ($subject -match $typeRegex) {
