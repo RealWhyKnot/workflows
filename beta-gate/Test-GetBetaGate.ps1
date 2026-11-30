@@ -6,47 +6,89 @@ param()
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-function Invoke-Git {
+function Add-Data {
     [CmdletBinding()]
     [OutputType([void])]
-    param([Parameter(Mandatory = $true)][string[]] $Arguments)
-    $out = & git @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $out" }
+    param([string] $Text)
+    $null = $script:stream.Append("data $([System.Text.Encoding]::UTF8.GetByteCount($Text))`n$Text`n")
 }
 
 function New-Repo {
     [CmdletBinding()]
     [OutputType([void])]
     param()
-    Pop-Location -ErrorAction SilentlyContinue
     $script:repoCount++
     $script:repo = Join-Path $script:sandbox "repo$($script:repoCount)"
-    $null = New-Item -ItemType Directory -Path $script:repo -Force
-    Push-Location -LiteralPath $script:repo
-    Invoke-Git @('init', '--initial-branch=main', '--quiet')
-    Invoke-Git @('config', 'user.name', 'Test')
-    Invoke-Git @('config', 'user.email', 'test@example.com')
-    Invoke-Git @('config', 'commit.gpgsign', 'false')
+    $script:stream = [System.Text.StringBuilder]::new()
+    $script:tips = @{}
+    $script:branch = 'main'
+    $script:mark = 0
     New-Commit -Subject 'feat: seed' -Files @('src/app.txt')
 }
 
 function New-Commit {
     [CmdletBinding()]
     [OutputType([void])]
-    param([string] $Subject, [string[]] $Files = @())
+    param([string] $Subject, [string[]] $Files = @(), [string] $Merge = '')
+    $script:mark++
+    $null = $script:stream.Append("commit refs/heads/$($script:branch)`nmark :$($script:mark)`n")
+    $null = $script:stream.Append("committer Test <test@example.com> $(1757000000 + $script:mark) +0000`n")
+    Add-Data -Text $Subject
+    if ($script:tips.ContainsKey($script:branch)) {
+        $null = $script:stream.Append("from :$($script:tips[$script:branch])`n")
+    }
+    if ($Merge) { $null = $script:stream.Append("merge :$($script:tips[$Merge])`n") }
     foreach ($file in $Files) {
         $path = Join-Path $script:repo $file
         $null = New-Item -ItemType Directory -Path (Split-Path $path) -Force
-        [System.IO.File]::AppendAllText($path, [System.Guid]::NewGuid().ToString('N') + [Environment]::NewLine)
+        [System.IO.File]::AppendAllText($path, [System.Guid]::NewGuid().ToString('N') + "`n")
+        $null = $script:stream.Append("M 100644 inline $file`n")
+        Add-Data -Text ([System.IO.File]::ReadAllText($path))
     }
-    Invoke-Git @('add', '-A')
-    Invoke-Git @('commit', '--allow-empty', '-m', $Subject)
+    $null = $script:stream.Append("`n")
+    $script:tips[$script:branch] = $script:mark
+}
+
+function Add-Tag {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([string] $Name, [string] $Message = '')
+    $tip = $script:tips[$script:branch]
+    if ($Message) {
+        $null = $script:stream.Append("tag $Name`nfrom :$tip`ntagger Test <test@example.com> 1757000000 +0000`n")
+        Add-Data -Text $Message
+    } else {
+        $null = $script:stream.Append("reset refs/tags/$Name`nfrom :$tip`n`n")
+    }
+}
+
+function Switch-Branch {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([string] $Name, [switch] $Create)
+    if ($Create) { $script:tips[$Name] = $script:tips[$script:branch] }
+    $script:branch = $Name
+}
+
+function Sync-Repo {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param()
+    if ($script:built -eq $script:repo) { return }
+    Pop-Location -ErrorAction SilentlyContinue
+    $out = & git init --quiet --initial-branch=main --template= $script:repo 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "git init $($script:repo) failed: $out" }
+    $out = "$($script:stream)done`n" | & git -C $script:repo fast-import --quiet --done 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "git fast-import into $($script:repo) failed: $out" }
+    Push-Location -LiteralPath $script:repo
+    $script:built = $script:repo
 }
 
 function Assert-Gate {
     [CmdletBinding()]
     [OutputType([void])]
     param([string] $Name, [hashtable] $Params, [hashtable] $Expected)
+    Sync-Repo
     [System.IO.File]::WriteAllText($script:outFile, '')
     $parameters = @{} + $Params
     $parameters['OutputPath'] = $script:outFile
@@ -71,6 +113,7 @@ $script:failures = 0
 $script:sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('beta-gate-' + [System.Guid]::NewGuid().ToString('N'))
 $script:outFile = Join-Path $script:sandbox 'out.txt'
 $script:repo = ''
+$script:built = ''
 $script:repoCount = 0
 
 try {
@@ -81,25 +124,25 @@ try {
 
     New-Repo
     New-Commit -Subject 'chore: stamp' -Files @('version.txt', 'verify.ps1')
-    Invoke-Git @('tag', '-a', 'v2026.9.9.0-beta', '-m', 'beta')
+    Add-Tag -Name 'v2026.9.9.0-beta' -Message 'beta'
     Assert-Gate -Name 'a tag on HEAD ships nothing, even with root files matching the tag glob' -Params @{} -Expected @{
         has_changes = 'false'; base = 'v2026.9.9.0-beta'
     }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'ci: move the build step' -Files @('src/app.txt')
     Assert-Gate -Name 'a ci commit touching source does not ship' -Params @{} -Expected @{ has_changes = 'false' }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'fix: repair the workflow' -Files @('.github/workflows/ci.yml', 'README.md')
     Assert-Gate -Name 'a fix touching only CI and root markdown does not ship' -Params @{} -Expected @{
         has_changes = 'false'
     }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'fix(core): repair the thing (2026.9.2.0-AB12)' -Files @(
         'src/app.txt', '.github/workflows/ci.yml'
     )
@@ -108,12 +151,12 @@ try {
     }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'chore!: drop the old config format' -Files @('src/config.txt')
     Assert-Gate -Name 'a breaking change ships whatever its type' -Params @{} -Expected @{ has_changes = 'true' }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'chore(deps): bump a library' -Files @('package.json')
     New-Commit -Subject 'docs(changelog): auto-append entries [skip changelog]' -Files @('CHANGELOG.md')
     New-Commit -Subject 'feat: empty' -Files @()
@@ -122,33 +165,33 @@ try {
     }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'fix: document the flag' -Files @('src/help.md')
     Assert-Gate -Name 'markdown below the root still counts' -Params @{} -Expected @{ has_changes = 'true' }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'Update the parser' -Files @('src/parser.txt')
     Assert-Gate -Name 'a non-conventional subject touching source ships' -Params @{} -Expected @{ has_changes = 'true' }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'Revert "feat: a thing"' -Files @('docs/guide.txt', 'tests/a.txt')
     Assert-Gate -Name 'a non-conventional subject touching only docs and tests does not ship' -Params @{} -Expected @{
         has_changes = 'false'
     }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
-    Invoke-Git @('checkout', '--quiet', '-b', 'topic')
+    Add-Tag -Name 'v2026.9.1.0'
+    Switch-Branch -Name 'topic' -Create
     New-Commit -Subject 'perf: faster loop' -Files @('src/loop.txt')
-    Invoke-Git @('checkout', '--quiet', 'main')
+    Switch-Branch -Name 'main'
     New-Commit -Subject 'ci: unrelated' -Files @('.github/x.yml')
-    Invoke-Git @('merge', '--quiet', '--no-ff', '-m', 'Merge branch topic', 'topic')
+    New-Commit -Subject 'Merge branch topic' -Merge 'topic'
     Assert-Gate -Name 'commits brought in by a merge are evaluated' -Params @{} -Expected @{ has_changes = 'true' }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'fix: tighten a test' -Files @(
         'App.Tests/ParserTests.cs', 'main_test.go', 'internal/x/y_test.go'
     )
@@ -158,16 +201,16 @@ try {
     } -Expected @{ has_changes = 'false' }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'chore: tidy' -Files @('src/app.txt')
     Assert-Gate -Name 'release-types can widen what ships' -Params @{ ReleaseTypes = 'feat fix chore' } -Expected @{
         has_changes = 'true'
     }
 
     New-Repo
-    Invoke-Git @('tag', 'v2026.9.1.0')
+    Add-Tag -Name 'v2026.9.1.0'
     New-Commit -Subject 'feat: new thing' -Files @('src/new.txt')
-    Invoke-Git @('tag', 'released')
+    Add-Tag -Name 'released'
     New-Commit -Subject 'docs: notes' -Files @('docs/notes.txt')
     Assert-Gate -Name 'an explicit base is honoured' -Params @{ Base = 'released' } -Expected @{
         has_changes = 'false'; base = 'released'
