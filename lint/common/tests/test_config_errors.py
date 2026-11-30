@@ -4,7 +4,7 @@ import subprocess
 import sys
 import unittest
 
-from lint.common.tests.test_style_check import BASELINE, SCRIPT, RepoCase, lines
+from lint.common.tests.test_style_check import BASELINE, NO_WINDOW, SCRIPT, RepoCase, lines
 
 
 class ConfigErrorTests(RepoCase):
@@ -26,6 +26,7 @@ class ConfigErrorTests(RepoCase):
             encoding="utf-8",
             check=True,
             timeout=30,
+            creationflags=NO_WINDOW,
         )
         self.assertIn("package.json:", result.stdout)
         self.assertIn("denied", result.stdout)

@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import unittest
 
-from lint.common.tests.test_style_check import BASELINE, VENDORED, RepoCase, lines
+from lint.common.tests.test_style_check import BASELINE, NO_WINDOW, VENDORED, RepoCase, lines
 
 AWK = shutil.which("awk")
 
@@ -23,6 +23,7 @@ class RustStyleTests(RepoCase):
             encoding="utf-8",
             check=False,
             timeout=60,
+            creationflags=NO_WINDOW,
         )
 
     def test_char_and_comment_braces_do_not_hide_production(self) -> None:
@@ -109,6 +110,7 @@ class RustStyleTests(RepoCase):
                 encoding="utf-8",
                 check=True,
                 timeout=60,
+                creationflags=NO_WINDOW,
             )
             costs.append(int(result.stdout.removeprefix("copied=")))
         self.assertLessEqual(costs[1], costs[0] * 2.1, costs)

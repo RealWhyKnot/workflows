@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from lint.common.tests.test_style_check import BASELINE, MODULES, SCRIPT, VENDORED, RepoCase, lines
+from lint.common.tests.test_style_check import BASELINE, MODULES, NO_WINDOW, SCRIPT, VENDORED, RepoCase, lines
 
 
 class ConfigTests(RepoCase):
@@ -137,6 +137,7 @@ class ConfigTests(RepoCase):
             encoding="utf-8",
             check=False,
             timeout=120,
+            creationflags=NO_WINDOW,
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn(VENDORED.name, result.stderr)

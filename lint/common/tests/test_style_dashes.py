@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import codecs
-import subprocess
 import unittest
 
-from lint.common.tests.test_style_check import GIT, RepoCase, lines
+from lint.common.tests.test_style_check import RepoCase, git, lines
 
 EN = "\N{EN DASH}"
 EM = "\N{EM DASH}"
@@ -47,7 +46,7 @@ class DashTests(RepoCase):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         _ = target.write_bytes(data)
-        _ = subprocess.run([GIT, "-C", str(self.root), "add", path], check=True, timeout=60)
+        git("-C", str(self.root), "add", path)
 
     def test_binary_files_are_skipped(self) -> None:
         self.write_raw("assets/icon.bin", b"\x89PNG\x00\x00" + EM.encode("utf-8") + b"\x00")

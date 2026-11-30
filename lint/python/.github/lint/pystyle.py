@@ -471,6 +471,7 @@ def tracked_files(root: Path) -> list[str]:
         capture_output=True,
         check=True,
         timeout=120,
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
     )
     return [entry for entry in result.stdout.decode("utf-8", errors="replace").split("\0") if entry]
 

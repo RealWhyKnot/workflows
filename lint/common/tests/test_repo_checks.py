@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from typing import override
 
-from lint.common.tests.test_style_check import SCRIPT, VENDORED, RepoCase, lines
+from lint.common.tests.test_style_check import NO_WINDOW, SCRIPT, VENDORED, RepoCase, lines
 
 WINDOWS = os.name == "nt"
 PYTHON = Path(sys.base_prefix, "python.exe") if WINDOWS else Path(sys.executable)
@@ -104,6 +104,7 @@ class RepoChecksTests(RepoCase):
             encoding="utf-8",
             check=False,
             timeout=60,
+            creationflags=NO_WINDOW,
         )
 
     def calls(self) -> list[list[str]]:
@@ -216,6 +217,7 @@ class RepoChecksTests(RepoCase):
             encoding="utf-8",
             check=False,
             timeout=60,
+            creationflags=NO_WINDOW,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         names = [call[0] for call in self.calls()]

@@ -4,7 +4,7 @@ import subprocess
 import sys
 import unittest
 
-from lint.common.tests.test_style_check import SCRIPT, RepoCase, lines
+from lint.common.tests.test_style_check import NO_WINDOW, SCRIPT, RepoCase, lines
 
 
 class ImportRegressionTests(RepoCase):
@@ -87,6 +87,7 @@ class ImportRegressionTests(RepoCase):
             encoding="utf-8",
             check=False,
             timeout=60,
+            creationflags=NO_WINDOW,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 

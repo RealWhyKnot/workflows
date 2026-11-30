@@ -17,6 +17,7 @@ VENDORED = SCRIPT.with_name("vendored-paths.txt")
 LOCAL = ".github/lint/vendored-paths.local.txt"
 APPROVED = ".github/lint/approved-suppressions.local.txt"
 GIT = shutil.which("git") or "git"
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
 def lines(*rows: str) -> str:
@@ -29,11 +30,21 @@ class CheckResult:
     found: list[str]
 
 
+def git(*arguments: str) -> None:
+    _ = subprocess.run([GIT, *arguments], check=True, timeout=60, creationflags=NO_WINDOW)
+
+
+def run_tool(command: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command, capture_output=True, text=True, encoding="utf-8", check=False, timeout=120, creationflags=NO_WINDOW
+    )
+
+
 @functools.cache
 def empty_repository() -> tempfile.TemporaryDirectory[str]:
     folder = tempfile.TemporaryDirectory(prefix="style-check-template-")
-    _ = subprocess.run([GIT, "init", "-q", folder.name], check=True, timeout=60)
-    _ = subprocess.run([GIT, "-C", folder.name, "config", "core.autocrlf", "false"], check=True, timeout=60)
+    git("init", "-q", folder.name)
+    git("-C", folder.name, "config", "core.autocrlf", "false")
     return folder
 
 
@@ -61,18 +72,11 @@ class RepoCase(unittest.TestCase):
         present = [path for path in dict.fromkeys(self.unstaged) if (self.root / path).exists()]
         self.unstaged.clear()
         if present:
-            _ = subprocess.run([GIT, "-C", str(self.root), "add", "--", *present], check=True, timeout=60)
+            git("-C", str(self.root), "add", "--", *present)
 
     def run_check(self) -> CheckResult:
         self.stage()
-        result = subprocess.run(
-            [sys.executable, "-B", str(SCRIPT), str(self.root)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=120,
-        )
+        result = run_tool([sys.executable, "-B", str(SCRIPT), str(self.root)])
         found = [line for line in result.stdout.splitlines() if not line.endswith(" findings")]
         return CheckResult(result.returncode, found)
 
@@ -454,7 +458,7 @@ class VendoredPathTests(RepoCase):
         self.write("upstream-lib/a.py", lines("# upstream"))
         self.stage()
         installed = [sys.executable, "-B", str(lint / SCRIPT.name), str(self.root)]
-        result = subprocess.run(installed, capture_output=True, text=True, encoding="utf-8", check=False, timeout=120)
+        result = run_tool(installed)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
             result.stdout.splitlines()[0],
@@ -462,7 +466,7 @@ class VendoredPathTests(RepoCase):
         )
         folded = lint / VENDORED.name
         _ = folded.write_text(folded.read_text(encoding="utf-8") + "upstream-lib/\n", encoding="utf-8")
-        result = subprocess.run(installed, capture_output=True, text=True, encoding="utf-8", check=False, timeout=120)
+        result = run_tool(installed)
         self.assertEqual((result.returncode, result.stdout), (0, ""))
 
 
@@ -576,9 +580,14 @@ class ImportTests(RepoCase):
             input="\0".join(tracked).encode("utf-8"),
             check=True,
             timeout=60,
+            creationflags=NO_WINDOW,
         )
         listed = subprocess.run(
-            [GIT, "-C", str(self.root), "ls-files", "-z"], capture_output=True, check=True, timeout=60
+            [GIT, "-C", str(self.root), "ls-files", "-z"],
+            capture_output=True,
+            check=True,
+            timeout=60,
+            creationflags=NO_WINDOW,
         )
         self.assertEqual(sorted(listed.stdout.decode("utf-8").split("\0")[:-1]), sorted(tracked))
         self.assert_clean()

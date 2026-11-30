@@ -1,12 +1,15 @@
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
 import pystyle
+
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
 def run(files: dict[str, str]) -> list[str]:
@@ -330,8 +333,8 @@ class LayoutTest(unittest.TestCase):
             (root / "good.py").write_text("", encoding="utf-8")
             (root / "untracked-file.py").write_text("", encoding="utf-8")
             git = ["git", "-C", folder]
-            subprocess.run([*git, "init", "-q"], check=True, timeout=30)
-            subprocess.run([*git, "add", "vendor", "good.py"], check=True, timeout=30)
+            subprocess.run([*git, "init", "-q"], check=True, timeout=30, creationflags=NO_WINDOW)
+            subprocess.run([*git, "add", "vendor", "good.py"], check=True, timeout=30, creationflags=NO_WINDOW)
             sources = pystyle.walk(root).sources
             self.assertEqual([path.relative_to(root).as_posix() for path in sources], ["good.py"])
 
