@@ -39,9 +39,17 @@ $rangeArgs = @{
 $resolved = Resolve-Range @rangeArgs
 Write-Host "Validating commits in range: $resolved"
 
-$log = @(& git log --first-parent --format='%H %s' $resolved)
-if ($LASTEXITCODE -ne 0) { throw "git log $resolved failed ($LASTEXITCODE)" }
+$consoleEncoding = [Console]::OutputEncoding
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+try {
+    $log = @(& git log --first-parent --format='%H %s' $resolved)
+    $logExit = $LASTEXITCODE
+} finally {
+    [Console]::OutputEncoding = $consoleEncoding
+}
+if ($logExit -ne 0) { throw "git log $resolved failed ($logExit)" }
 
+$dashes = "[$([char]0x2013)$([char]0x2014)]"
 $failures = 0
 foreach ($line in $log) {
     if (-not $line) { continue }
@@ -50,6 +58,11 @@ foreach ($line in $log) {
     $sha = $line.Substring(0, $split)
     $subject = $line.Substring($split + 1)
     $isMerge = $subject -match '^(Merge|Revert) '
+
+    if ($subject -match $dashes) {
+        Write-Host "::error::Commit $sha has an en or em dash in its subject; use a hyphen, comma or colon: $subject"
+        $failures++
+    }
 
     if ($CheckStamp) {
         $count = [regex]::Matches($subject, $StampPattern).Count

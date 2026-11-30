@@ -128,6 +128,23 @@ try {
     Assert-Fail -Name 'first-parent commits are still validated across a merge' -Params @{
         Range = "$double..$mergeOurs"; CheckConventional = $true
     } -ExpectedText 'is not a conventional commit'
+
+    $enDash = New-Commit -Subject "fix: pages 1$([char]0x2013)3"
+    $emDash = New-Commit -Subject "fix: fast $([char]0x2014) and small"
+    $hyphen = New-Commit -Subject 'fix: pages 1-3, fast and small'
+    Assert-Fail -Name 'an en dash in a subject fails' -Params @{
+        Range = "$mergeOurs..$enDash"
+    } -ExpectedText 'en or em dash'
+    $consoleEncoding = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [System.Text.Encoding]::Latin1
+    try {
+        Assert-Fail -Name 'an em dash in a subject fails on a console that is not UTF-8' -Params @{
+            Range = "$enDash..$emDash"
+        } -ExpectedText 'en or em dash'
+    } finally {
+        [Console]::OutputEncoding = $consoleEncoding
+    }
+    Assert-Pass -Name 'a hyphen in a subject passes' -Params @{ Range = "$emDash..$hyphen" }
 } finally {
     Pop-Location -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $script:sandbox) {

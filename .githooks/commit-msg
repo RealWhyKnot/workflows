@@ -26,6 +26,12 @@ case "${subject}" in
   *) is_merge=0 ;;
 esac
 
+en_dash=$'\xe2\x80\x93'
+em_dash=$'\xe2\x80\x94'
+if [[ ${subject} == *"${en_dash}"* || ${subject} == *"${em_dash}"* ]]; then
+  die "subject has an en or em dash; use a hyphen, comma or colon."
+fi
+
 if [[ ${CHECK_STAMP} == "1" ]]; then
   count=$( (printf '%s\n' "${subject}" | grep -oE "${STAMP_PATTERN}" || true) | grep -c . || true)
   count=$(printf '%s' "${count}" | tr -cd '0-9')

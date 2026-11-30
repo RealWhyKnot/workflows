@@ -126,6 +126,12 @@ if ($bash) {
             (Invoke-Hook -Subject 'ship: release' -Config "CHECK_CONVENTIONAL=1`nCONVENTIONAL_PATTERN='^ship: '") -eq 0)
         Assert -Name 'a custom conventional pattern rejects the default' -Condition (
             (Invoke-Hook -Subject 'feat: release' -Config "CHECK_CONVENTIONAL=1`nCONVENTIONAL_PATTERN='^ship: '") -ne 0)
+        Assert -Name 'an en dash in the subject fails' -Condition (
+            (Invoke-Hook -Subject "fix: pages 1$([char]0x2013)3") -ne 0)
+        Assert -Name 'an em dash in the subject fails' -Condition (
+            (Invoke-Hook -Subject "fix: fast $([char]0x2014) and small") -ne 0)
+        Assert -Name 'a hyphen in the subject passes' -Condition (
+            (Invoke-Hook -Subject 'fix: pages 1-3, fast and small') -eq 0)
         $repo = Join-Path $sandbox 'repo'
         $null = New-Item -ItemType Directory -Path $repo -Force
         Push-Location -LiteralPath $repo

@@ -13,7 +13,15 @@ from typing import TYPE_CHECKING
 from style_configs import LINT_DIR, check_config
 from style_imports import check_imports
 from style_scan import Finding
-from style_sources import RustExpect, check_dashes, check_generated, check_source, language_of, rust_expects
+from style_sources import (
+    RustExpect,
+    check_dashes,
+    check_generated,
+    check_source,
+    decode_text,
+    language_of,
+    rust_expects,
+)
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -226,7 +234,7 @@ def check_repo(root: Path, vendored: VendoredPaths) -> list[Finding]:
         findings.extend(check_config(path, root))
         findings.extend(check_generated(path, tracked))
         try:
-            text = full.read_text(encoding="utf-8-sig", errors="replace")
+            text = decode_text(full.read_bytes())
         except OSError as error:
             findings.append(Finding(path, 0, f"can't read: {error.strerror}"))
             continue

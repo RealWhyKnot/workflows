@@ -24,15 +24,15 @@ what changed.
 
 ## Contents
 
-| workflow                                               | what it does                                                                                           |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| [`commit-msg-check.yml`](#commit-msg-checkyml)         | Checks commit subjects for build stamps, and optionally for conventional types and forbidden body text |
-| [`version-guard.yml`](#version-guardyml)               | Fails if a `const string Version` comes back in `Editor/` or `Runtime/`                                |
-| [`dependabot-automerge.yml`](#dependabot-automergeyml) | Auto-merge for the Dependabot updates you allow                                                        |
-| [`repo-checks.yml`](#repo-checksyml)                   | `workflow-syntax`, `conformance` and the shared repo checks                                            |
-| [`changelog-append.yml`](#changelog-append)            | Runs your changelog script on a push and commits the result as a signed commit                         |
-| [`nightly-beta.yml`](#nightly-beta)                    | Tags a nightly beta when main has changed since the last tag                                           |
-| [`nightly-beta-scripted.yml`](#nightly-beta)           | Same, but your own script picks the tag                                                                |
+| workflow                                               | what it does                                                                                                      |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| [`commit-msg-check.yml`](#commit-msg-checkyml)         | Checks commit subjects for dashes and build stamps, and optionally for conventional types and forbidden body text |
+| [`version-guard.yml`](#version-guardyml)               | Fails if a `const string Version` comes back in `Editor/` or `Runtime/`                                           |
+| [`dependabot-automerge.yml`](#dependabot-automergeyml) | Auto-merge for the Dependabot updates you allow                                                                   |
+| [`repo-checks.yml`](#repo-checksyml)                   | `workflow-syntax`, `conformance` and the shared repo checks                                                       |
+| [`changelog-append.yml`](#changelog-append)            | Runs your changelog script on a push and commits the result as a signed commit                                    |
+| [`nightly-beta.yml`](#nightly-beta)                    | Tags a nightly beta when main has changed since the last tag                                                      |
+| [`nightly-beta-scripted.yml`](#nightly-beta)           | Same, but your own script picks the tag                                                                           |
 
 | group         | actions                                                                                                                                                                                                              |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -80,8 +80,9 @@ Runs that Dependabot triggers get a read-only token. If your job doesn't grant
 
 ### commit-msg-check.yml
 
-Fails when a commit subject has more than one CalVer build stamp. It can also require conventional
-subjects, and reject commit bodies that match a pattern. All inputs are optional.
+Fails when a commit subject has an en or em dash, so none reach a generated changelog, or more than
+one CalVer build stamp. It can also require conventional subjects, and reject commit bodies that
+match a pattern. All inputs are optional.
 
 | input                    | default                                                                                           | description                                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -679,9 +680,9 @@ go in the runner's temporary directory and are added to `PATH`.
 
 ### hooks
 
-`commit-msg` rejects a subject with more than one build stamp, and `prepare-commit-msg` adds the
-current one. They're kept here so their default stamp pattern stays identical to the
-`commit-subjects` action's, and a test in this repo fails if they differ.
+`commit-msg` rejects a subject with an en or em dash or more than one build stamp, and
+`prepare-commit-msg` adds the current one. They're kept here so their default stamp pattern stays
+identical to the `commit-subjects` action's, and a test in this repo fails if they differ.
 
 ```
 pwsh path/to/workflows/hooks/Install-Hooks.ps1 -RepoRoot . -Force
@@ -743,10 +744,11 @@ error.
 
 `style_check.py` and the `style_*.py` modules beside it check things the linters can't: comments and
 inline suppressions in Rust, C# and Python; source files over 600 lines; literal en and em dashes in
-any tracked text file outside the vendored paths (escapes such as `\N{EN DASH}` are fine); Sass, Less and Stylus
-files; committed generated C#; crates that don't inherit `[workspace.lints]`; lint or format configs
-below the repo root or inside project files, and checker files outside `.github/lint/`. Run it from
-the repo root with Python 3.11+. `-B` keeps `__pycache__` out of the repo.
+any tracked text file outside the vendored paths, UTF-16 files with a byte order mark included
+(escapes such as `\N{EN DASH}` are fine); Sass, Less and Stylus files; committed generated C#;
+crates that don't inherit `[workspace.lints]`; lint or format configs below the repo root or inside
+project files, and checker files outside `.github/lint/`. Run it from the repo root with Python
+3.11+. `-B` keeps `__pycache__` out of the repo.
 
 ```
 python -B .github/lint/style_check.py

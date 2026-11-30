@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import codecs
 import io
 import re
 import tokenize
@@ -320,12 +321,18 @@ def check_generated(path: str, tracked: frozenset[str]) -> list[Finding]:
     return []
 
 
+def decode_text(data: bytes) -> str:
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
+    return data.decode("utf-8-sig", errors="replace")
+
+
 def check_dashes(path: str, text: str) -> list[Finding]:
     if "\0" in text:
         return []
     return [
         Finding(path, number, f"{name}; use a hyphen, comma or colon, or an escape in code")
-        for number, line in enumerate(text.splitlines(), 1)
+        for number, line in enumerate(text.split("\n"), 1)
         for dash, name in DASHES.items()
         if dash in line
     ]

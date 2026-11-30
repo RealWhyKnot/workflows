@@ -1,5 +1,5 @@
 name: Commit subjects
-description: Reject double-stamped, non-conventional, or upstream-referencing commit subjects in the pushed range.
+description: Reject commit subjects in the pushed range that have an en or em dash, two build stamps, no conventional type, or an upstream reference.
 
 inputs:
   range:
