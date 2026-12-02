@@ -230,10 +230,14 @@ foreach ($key in $plan.Keys) {
                 $hasPendingChanges = $true
                 continue
             }
-            $addition = ([IO.File]::ReadAllText($extra) -replace "`r`n", "`n").Trim()
+            $addition = ([IO.File]::ReadAllText($extra) -replace "`r`n", "`n").TrimEnd()
             $mergeable = @{}
             if ((Split-Path -Leaf $key) -eq 'typos.toml') {
                 $mergeable['[default]'] = @('extend-ignore-re')
+            } else {
+                $mergeable['[sources]'] = @('allow-git', 'allow-org')
+                $mergeable['[licenses]'] = @('allow', 'exceptions')
+                $mergeable['[advisories]'] = @('ignore')
             }
             try {
                 $merged = Merge-LocalToml -Text $text -Addition $addition -Mergeable $mergeable
@@ -262,9 +266,12 @@ foreach ($key in $plan.Keys) {
     $isCurrent = $false
     if ($exists) {
         $current = [IO.File]::ReadAllText($destination) -replace "`r`n", "`n"
+        $folded = $text.TrimEnd("`n") + "`n" + ($local -join "`n") + "`n"
         if ($current -ceq $text) {
             Write-Host "${names}: $key is already current"
             $isCurrent = $true
+        } elseif ($key -ceq '.github/lint/vendored-paths.txt' -and $local.Count -gt 0 -and $current -ceq $folded) {
+            Write-Host "${names}: $key no longer copies vendored-paths.local.txt; the checkers read both lists"
         } elseif (-not $Force) {
             Write-Host "${names}: $key differs from the baseline. Fix it by hand, or run again with -Force."
             $hasPendingChanges = $true

@@ -124,9 +124,6 @@ function Add-VendoredEntry {
     $paths = @(foreach ($item in $Entry) { if ($item -match '^/.*/$') { $item.Trim('/') } })
     $files = @(foreach ($item in $Entry) { if ($item -match '^/.*[^/]$') { $item.Substring(1) } })
     switch -CaseSensitive ($Key) {
-        '.github/lint/vendored-paths.txt' {
-            return $Text.TrimEnd("`n") + "`n" + ($Entry -join "`n") + "`n"
-        }
         'ruff.toml' {
             $item = @($names; foreach ($path in @($paths; $files)) { "./$path" })
             return Add-ListItem -Text $Text -Anchor '.yarn' -Quote '"' -Item $item

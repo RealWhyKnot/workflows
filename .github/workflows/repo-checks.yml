@@ -13,6 +13,16 @@ on:
         type: string
         required: false
         default: ""
+      lint-baseline:
+        description: What a .github/lint script that drifted from the shared baseline does. warn, fail or off.
+        type: string
+        required: false
+        default: warn
+      require-repo-checks:
+        description: Fail when .github/lint/repo_checks.sh is missing instead of warning.
+        type: boolean
+        required: false
+        default: false
       actionlint:
         description: Lint the workflows with actionlint and shellcheck.
         type: boolean
@@ -40,7 +50,22 @@ jobs:
         uses: RealWhyKnot/workflows/conformance@v1
         with:
           pins: ${{ inputs.pins }}
+          lint-baseline: ${{ inputs.lint-baseline }}
           ignore-ecosystems: ${{ inputs.ignore-ecosystems }}
+
+      - name: Check for repo checks
+        if: hashFiles('.github/lint/repo_checks.sh') == ''
+        shell: bash
+        env:
+          REQUIRE_REPO_CHECKS: ${{ inputs.require-repo-checks }}
+        run: |
+          set -euo pipefail
+          message='.github/lint/repo_checks.sh is missing. Run lint/Install-Lint.ps1 from the workflows repo to add it.'
+          if [[ ${REQUIRE_REPO_CHECKS} == true ]]; then
+            printf '::error::%s\n' "${message}"
+            exit 1
+          fi
+          printf '::warning::%s\n' "${message}"
 
       - name: actionlint
         if: inputs.actionlint && hashFiles('.github/lint/repo_checks.sh') == ''

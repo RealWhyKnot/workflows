@@ -190,6 +190,29 @@ try {
     Set-File -Root $sandbox -RelativePath '.github/workflows/ci.yml' -Content (
         $ci + "`n      - uses: actions/cache@0123456789abcdef0123456789abcdef01234567`n      - uses: ./local-action`n")
     Assert-Result -Name 'SHA pins and local actions are left alone' -ShouldPass $true -ExpectedText '0 warning(s)'
+    Set-File -Root $sandbox -RelativePath '.github/workflows/ci.yml' -Content $ci
+
+    Set-File -Root $shared -RelativePath 'lint/common/.github/lint/style_check.py' -Content "print('new')`n"
+    Set-File -Root $shared -RelativePath 'lint/common/.github/lint/repo_checks.sh' -Content "echo new`n"
+    Set-File -Root $shared -RelativePath 'lint/common/.github/lint/typos.toml' -Content "[files]`n"
+    Set-File -Root $sandbox -RelativePath '.github/lint/style_check.py' -Content "print('new')`r`n"
+    Set-File -Root $sandbox -RelativePath '.github/lint/typos.toml' -Content "[files]`nextend-exclude = []`n"
+    Assert-Result -Name 'a current lint script passes and a missing one is skipped' -ShouldPass $true -ExpectedText (
+        '0 warning(s)')
+    Set-File -Root $sandbox -RelativePath '.github/lint/repo_checks.sh' -Content "echo old`n"
+    Assert-Result -Name 'a stale lint script warns by default' -ShouldPass $true -ExpectedText (
+        '.github/lint/repo_checks.sh: differs from the shared lint baseline')
+    Assert-Result -Name 'a stale lint script fails when lint-baseline is fail' -ShouldPass $false -Extra @{
+        LintBaseline = 'fail'
+    } -ExpectedText 'repo_checks.sh: differs'
+    Assert-Result -Name 'lint-baseline off ignores it' -ShouldPass $true -ExpectedText '0 warning(s)' -Extra @{
+        LintBaseline = 'off'
+    }
+    Set-File -Root $sandbox -RelativePath '.github/lint/repo_checks.sh' -Content "echo new`n"
+    Set-File -Root $shared -RelativePath 'lint/common/.github/lint/pre-push-lane' -Content "echo new`n"
+    Set-File -Root $sandbox -RelativePath '.github/lint/pre-push-lane' -Content "echo old`n"
+    Assert-Result -Name 'a stale pre-push-lane warns too' -ShouldPass $true -ExpectedText (
+        '.github/lint/pre-push-lane: differs from the shared lint baseline')
 } finally {
     if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue }
 }

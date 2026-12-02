@@ -1,5 +1,5 @@
-BEGIN {
-  while ((status = (getline entry < ".github/lint/vendored-paths.txt")) > 0) {
+function read_list(path, status, entry) {
+  while ((status = (getline entry < path)) > 0) {
     sub(/\r$/, "", entry)
     gsub(/^[[:space:]]+|[[:space:]]+$/, "", entry)
     if (entry == "") {
@@ -16,11 +16,17 @@ BEGIN {
       names[++name_count] = "/" entry
     }
   }
-  if (status < 0) {
+  close(path)
+  return status
+}
+
+BEGIN {
+  if (read_list(".github/lint/vendored-paths.txt") < 0) {
     print ".github/lint/vendored-paths.txt is missing. Run Install-Lint again." > "/dev/stderr"
     is_broken = 1
     exit
   }
+  read_list(".github/lint/vendored-paths.local.txt")
 }
 
 function report(file, line, message) {

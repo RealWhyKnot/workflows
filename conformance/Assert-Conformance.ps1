@@ -9,6 +9,8 @@ param(
     [string] $Repository = $env:GITHUB_REPOSITORY,
     [ValidateSet('warn', 'fail', 'off')]
     [string] $Pins = 'warn',
+    [ValidateSet('warn', 'fail', 'off')]
+    [string] $LintBaseline = 'warn',
     [string[]] $IgnoreEcosystems = @(),
     [hashtable] $LatestMajor = $null
 )
@@ -71,6 +73,20 @@ foreach ($hook in @('commit-msg', 'prepare-commit-msg')) {
     if ((Get-Text -Path $local) -ne (Get-Text -Path $shared)) {
         $errors.Add(".githooks/${hook}: differs from the shared copy. " +
             'Run hooks/Install-Hooks.ps1 -Force from the workflows repo to refresh it.')
+    }
+}
+
+$baseline = Join-Path $SharedRoot 'lint/common/.github/lint'
+if ($LintBaseline -ne 'off' -and (Test-Path -LiteralPath $baseline -PathType Container)) {
+    $scripts = @(Get-ChildItem -LiteralPath $baseline -File |
+            Where-Object { $_.Extension -in '.py', '.sh' -or $_.Name -ceq 'pre-push-lane' })
+    foreach ($lintScript in $scripts) {
+        $installed = Join-Path (Join-Path (Join-Path $Root '.github') 'lint') $lintScript.Name
+        if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { continue }
+        if ((Get-Text -Path $installed) -ceq (Get-Text -Path $lintScript.FullName)) { continue }
+        $drift = ".github/lint/$($lintScript.Name): differs from the shared lint baseline. " +
+        'Run lint/Install-Lint.ps1 -Force from the workflows repo to refresh it.'
+        if ($LintBaseline -eq 'fail') { $errors.Add($drift) } else { $warnings.Add($drift) }
     }
 }
 
@@ -216,5 +232,5 @@ if ($errors.Count -gt 0) {
     Write-Host "Found $($errors.Count) problem(s) that make this repo drift from the shared setup."
     exit 1
 }
-Write-Host "Shared refs, hooks and Dependabot all match the shared setup. $($warnings.Count) warning(s)."
+Write-Host "Shared refs, hooks, lint scripts and Dependabot all match the shared setup. $($warnings.Count) warning(s)."
 exit 0

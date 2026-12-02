@@ -1,5 +1,5 @@
 name: Conformance
-description: Fail when a repo drifts from the shared setup. Checks shared refs, the commit hooks, Dependabot coverage and the commit message check, and flags stale third-party action pins.
+description: Fail when a repo drifts from the shared setup. Checks shared refs, the commit hooks, the installed lint scripts, Dependabot coverage and the commit message check, and flags stale third-party action pins.
 
 inputs:
   root:
@@ -12,6 +12,10 @@ inputs:
     default: v1
   pins:
     description: What an outdated or branch-pinned third-party action does. warn, fail or off.
+    required: false
+    default: warn
+  lint-baseline:
+    description: What a .github/lint script that drifted from the shared baseline does. warn, fail or off.
     required: false
     default: warn
   ignore-ecosystems:
@@ -29,6 +33,7 @@ runs:
         ROOT: ${{ inputs.root }}
         SHARED_REF: ${{ inputs.shared-ref }}
         PINS: ${{ inputs.pins }}
+        LINT_BASELINE: ${{ inputs.lint-baseline }}
         IGNORE_ECOSYSTEMS: ${{ inputs.ignore-ecosystems }}
         FORK: ${{ github.event.repository.fork }}
         REPOSITORY: ${{ github.repository }}
@@ -42,5 +47,6 @@ runs:
           -Fork "$env:FORK" `
           -Repository "$env:REPOSITORY" `
           -Pins "$env:PINS" `
+          -LintBaseline "$env:LINT_BASELINE" `
           -IgnoreEcosystems $ignore
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

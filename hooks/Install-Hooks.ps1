@@ -9,6 +9,7 @@ param(
     [string] $ForbiddenBodyPattern = '',
     [string] $VersionFile = '',
     [switch] $VersionInGitDir,
+    [switch] $PrePush,
     [switch] $Force
 )
 
@@ -22,6 +23,7 @@ $null = New-Item -ItemType Directory -Path $target -Force
 $hooks = @(
     'commit-msg'
     if (-not $NoStamp) { 'prepare-commit-msg' }
+    if ($PrePush) { 'pre-push' }
 )
 
 foreach ($hook in $hooks) {
@@ -37,6 +39,10 @@ foreach ($hook in $hooks) {
     }
     $text = [System.IO.File]::ReadAllText($source) -replace "`r`n", "`n"
     [System.IO.File]::WriteAllText($destination, $text, (New-Object System.Text.UTF8Encoding($false)))
+    if ($env:OS -ne 'Windows_NT') {
+        & chmod +x -- $destination
+        if ($LASTEXITCODE -ne 0) { throw "Could not make $destination executable" }
+    }
     Write-Host "Installed $hook"
 }
 

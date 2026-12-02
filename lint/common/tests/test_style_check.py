@@ -449,7 +449,7 @@ class VendoredPathTests(RepoCase):
                 result = self.run_check()
                 self.assertEqual(result.code, 2)
 
-    def test_installed_list_must_hold_every_local_entry(self) -> None:
+    def test_installed_checker_reads_the_local_list_beside_the_shared_one(self) -> None:
         lint = self.root / ".github" / "lint"
         lint.mkdir(parents=True)
         for name in (*MODULES, VENDORED.name):
@@ -457,17 +457,8 @@ class VendoredPathTests(RepoCase):
         self.write(LOCAL, lines("upstream-lib/", "vendor/"))
         self.write("upstream-lib/a.py", lines("# upstream"))
         self.stage()
-        installed = [sys.executable, "-B", str(lint / SCRIPT.name), str(self.root)]
-        result = run_tool(installed)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(
-            result.stdout.splitlines()[0],
-            f"{LOCAL}: upstream-lib/ isn't in {VENDORED.name} yet. Run Install-Lint again (GEN-1)",
-        )
-        folded = lint / VENDORED.name
-        _ = folded.write_text(folded.read_text(encoding="utf-8") + "upstream-lib/\n", encoding="utf-8")
-        result = run_tool(installed)
-        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        result = run_tool([sys.executable, "-B", str(lint / SCRIPT.name), str(self.root)])
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
 
 class ImportTests(RepoCase):

@@ -4,7 +4,25 @@ description: Install pinned repository checkers on Ubuntu x64.
 runs:
   using: composite
   steps:
+    - name: Check the runner
+      shell: bash
+      run: |
+        set -euo pipefail
+        shopt -s inherit_errexit
+        if [[ ${RUNNER_OS} != Linux || ${RUNNER_ARCH} != X64 ]]; then
+          printf '%s\n' 'Lint tools need an Ubuntu x64 runner.' >&2
+          exit 1
+        fi
+
+    - name: Restore lint tools
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lint-tools/bin
+        key: lint-tools-${{ runner.os }}-${{ runner.arch }}-typos-1.52.2-zizmor-1.32.0-gitleaks-8.30.1-cargo-deny-0.20.2-actionlint-1.7.12
+
     - name: Install lint tools
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
         TYPOS_VERSION: "1.52.2"
@@ -20,10 +38,6 @@ runs:
       run: |
         set -euo pipefail
         shopt -s inherit_errexit
-        if [[ ${RUNNER_OS} != Linux || ${RUNNER_ARCH} != X64 ]]; then
-          printf '%s\n' 'Lint tools need an Ubuntu x64 runner.' >&2
-          exit 1
-        fi
         download_directory=$(mktemp -d)
         trap 'rm -rf -- "${download_directory}"' EXIT
         tool_directory='${{ runner.temp }}/lint-tools/bin'
@@ -63,6 +77,20 @@ runs:
         tar -xzf "${download_directory}/actionlint.tar.gz" -C "${tool_directory}" actionlint
         chmod 755 "${tool_directory}/typos" "${tool_directory}/zizmor" "${tool_directory}/gitleaks" \
           "${tool_directory}/cargo-deny" "${tool_directory}/actionlint"
+
+    - name: Save lint tools
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lint-tools/bin
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
+    - name: Add lint tools to PATH
+      shell: bash
+      run: |
+        set -euo pipefail
+        shopt -s inherit_errexit
+        tool_directory='${{ runner.temp }}/lint-tools/bin'
         printf '%s\n' '${{ runner.temp }}/lint-tools/bin' >> "${GITHUB_PATH}"
         "${tool_directory}/typos" --version
         "${tool_directory}/zizmor" --version

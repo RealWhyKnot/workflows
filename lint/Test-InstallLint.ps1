@@ -75,6 +75,17 @@ Assert-Check -Name 'a local [default] key the baseline sets is reported' -Condit
 $merged = Merge-LocalToml -Text (@('[advisories]', 'version = 2') -join "`n") -Addition "[advisories]`nignore = []"
 Assert-Check -Name 'tables merge only when the caller allows it' -Condition (
     @($merged.Repeated) -contains '[advisories]')
+$preamble = ''
+try {
+    $null = Merge-LocalToml -Text "[sources]`nunknown-git = `"deny`"`n" -Addition "# note`n`nallow-git = []`n`n[bans]`n"
+} catch [System.Management.Automation.RuntimeException] {
+    $preamble = $_.Exception.Message
+}
+Assert-Check -Name 'keys before any table header are rejected' -Condition (
+    $preamble -ceq 'line 3: allow-git comes before any table. Put it under its table header, like [sources].')
+$merged = Merge-LocalToml -Text "[bans]`n" -Addition "# only a comment`n`n[licenses]`nallow = []`n"
+Assert-Check -Name 'comments before the first table are fine' -Condition (
+    $merged.Text -ceq "[bans]`n`n# only a comment`n`n[licenses]`nallow = []`n")
 $python = Find-TomlReader
 if (-not $python) { Write-Host 'skip tomllib checks: no Python 3.11 or newer on PATH' }
 
@@ -173,6 +184,21 @@ try {
         $gitleaks.Contains("'''(^docs/NOTICE\.md$)'''"))
     $result = Invoke-Install -Root $sandbox
     Assert-Check -Name 'folded baselines remain current' -Condition ($result.Code -eq 0)
+    $listPath = Join-Path $sandbox '.github/lint/vendored-paths.txt'
+    $sharedList = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'common/.github/lint/vendored-paths.txt'))
+    Assert-Check -Name 'the installed vendored list stays the shared one' -Condition (
+        ([IO.File]::ReadAllText($listPath) -replace "`r`n", "`n") -ceq ($sharedList -replace "`r`n", "`n"))
+    [IO.File]::WriteAllText($listPath, $sharedList + "upstream/`n/external/library/`n/docs/NOTICE.md`n")
+    $result = Invoke-Install -Root $sandbox
+    Assert-Check -Name 'an older folded vendored list is put back without -Force' -Condition (
+        $result.Code -eq 0 -and $result.Text.Contains('no longer copies vendored-paths.local.txt') -and
+        ([IO.File]::ReadAllText($listPath) -replace "`r`n", "`n") -ceq ($sharedList -replace "`r`n", "`n"))
+    [IO.File]::AppendAllText($listPath, "other/`n")
+    $result = Invoke-Install -Root $sandbox
+    Assert-Check -Name 'other edits to the vendored list are still drift' -Condition (
+        $result.Code -eq 1 -and $result.Text.Contains('vendored-paths.txt differs from the baseline'))
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Force = $true }
+    Assert-Check -Name 'force restores the vendored list' -Condition ($result.Code -eq 0)
     $extra = Join-Path $sandbox '.github/lint/typos.local.toml'
     [IO.File]::WriteAllText($extra, "[default.extend-words]`r`nWexley = `"Wexley`"`r`n`r`n")
     $result = Invoke-Install -Root $sandbox
@@ -359,6 +385,50 @@ try {
     $result = Invoke-Install -Root $sandbox -Parameters @{ Lang = 'rust'; Force = $true }
     Assert-Check -Name 'nested workspace drift is reported' -Condition (
         $result.Text -match 'rs/Cargo\.toml is missing \d+ settings')
+    [IO.File]::WriteAllText((Join-Path $sandbox 'rs/Cargo.toml'), "[workspace]`n`n$lints")
+    $denyPath = Join-Path $sandbox '.github/lint/deny.toml'
+    $denyLocal = Join-Path $sandbox '.github/lint/deny.local.toml'
+    $denyAddition = @(
+        '[sources]'
+        'allow-git = ["https://github.com/example/fork"]'
+        ''
+        '[licenses]'
+        'allow = ["MIT", "OFL-1.1"]'
+        'exceptions = [{ name = "example-font", allow = ["OFL-1.1"] }]'
+        ''
+        '[advisories]'
+        'ignore = [{ id = "RUSTSEC-2020-0000", reason = "not reachable" }]'
+    )
+    [IO.File]::WriteAllText($denyLocal, ($denyAddition -join "`n") + "`n")
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Lang = 'rust'; Force = $true }
+    $deny = [IO.File]::ReadAllText($denyPath)
+    Assert-Check -Name 'deny.local.toml merges into the shared tables' -Condition (
+        $result.Code -eq 0 -and $deny.Contains("  `"GPL-3.0-or-later`",`n  `"OFL-1.1`",`n]") -and
+        $deny.Contains('exceptions = [{ name = "example-font", allow = ["OFL-1.1"] }]') -and
+        $deny.Contains('allow-git = ["https://github.com/example/fork"]') -and
+        $deny.Contains('ignore = [{ id = "RUSTSEC-2020-0000", reason = "not reachable" }]') -and
+        ([regex]::Matches($deny, '(?m)^\[licenses\]$')).Count -eq 1)
+    if ($python) {
+        $config = Read-TomlFile -Python $python -Path $denyPath
+        Assert-Check -Name 'tomllib reads the merged deny.toml' -Condition (
+            @($config.licenses.allow | Where-Object { $_ -ceq 'MIT' }).Count -eq 1 -and
+            @($config.licenses.allow) -contains 'OFL-1.1' -and
+            @($config.sources.'allow-git').Count -eq 1 -and $config.sources.'unknown-git' -ceq 'deny' -and
+            $config.advisories.ignore[0].id -ceq 'RUSTSEC-2020-0000')
+    }
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Lang = 'rust' }
+    Assert-Check -Name 'a merged deny.toml stays current' -Condition (
+        $result.Code -eq 0 -and $result.Text.Contains('deny.toml is already current'))
+    [IO.File]::WriteAllText($denyLocal, "`n`nallow-git = []`n`n[bans]`n")
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Lang = 'rust'; Force = $true }
+    Assert-Check -Name 'deny.local.toml keys before a table header are reported on their own line' -Condition (
+        $result.Code -eq 1 -and $result.Text.Contains("can't read .github/lint/deny.local.toml, line 3: allow-git") -and
+        [IO.File]::ReadAllText($denyPath) -ceq $deny)
+    [IO.File]::WriteAllText($denyLocal, "[licenses]`nconfidence-threshold = 0.5`n")
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Lang = 'rust'; Force = $true }
+    Assert-Check -Name 'deny.local.toml cannot reset a shared licence setting' -Condition (
+        $result.Code -eq 1 -and $result.Text.Contains('sets confidence-threshold in [licenses]'))
+    Remove-Item -LiteralPath $denyLocal
     $result = Invoke-Install -Root $sandbox -Parameters @{ Lang = 'unknown' }
     Assert-Check -Name 'unknown languages fail' -Condition ($result.Code -ne 0)
     $result = Invoke-Install -Root $sandbox -Parameters @{ Lang = 'powershell'; Force = $true }

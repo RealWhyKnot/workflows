@@ -41,7 +41,7 @@ internal static class CSharpStyle
             return 2;
         }
 
-        (List<string> vendoredPrefixes, HashSet<string> vendoredNames) = ReadVendoredList(list);
+        (List<string> vendoredPrefixes, HashSet<string> vendoredNames) = ReadVendoredList(list, Path.Combine(root, ".github", "lint", "vendored-paths.local.txt"));
 
         List<string> own = [.. tracked.Where(path => !IsVendored(path, vendoredPrefixes, vendoredNames))];
         bool isUnity = own.Exists(path => path.EndsWith(".asmdef", StringComparison.Ordinal)) || File.Exists(Path.Combine(root, "ProjectSettings", "ProjectVersion.txt"));
@@ -112,11 +112,11 @@ internal static class CSharpStyle
             : throw new InvalidOperationException($"git ls-files failed in {root}");
     }
 
-    private static (List<string> Prefixes, HashSet<string> Names) ReadVendoredList(string list)
+    private static (List<string> Prefixes, HashSet<string> Names) ReadVendoredList(params string[] lists)
     {
         List<string> prefixes = [];
         HashSet<string> names = [];
-        foreach (string raw in File.ReadLines(list))
+        foreach (string raw in lists.Where(File.Exists).SelectMany(File.ReadLines))
         {
             string entry = raw.Trim();
             if (entry.StartsWith('/'))

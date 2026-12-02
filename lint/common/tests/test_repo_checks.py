@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,16 @@ from lint.common.tests.test_style_check import NO_WINDOW, SCRIPT, VENDORED, Repo
 
 WINDOWS = os.name == "nt"
 PYTHON = Path(sys.base_prefix, "python.exe") if WINDOWS else Path(sys.executable)
+REAL_GITLEAKS = shutil.which("gitleaks")
+CI_IGNORED = (
+    r"^\.git/",
+    "(^|/)vendor/",
+    "^external/source/",
+    r"^docs/NOTICE\.md$",
+    "^local/",
+    r"^junk\.txt$",
+    "^build/",
+)
 
 
 def find_bash() -> str | None:
@@ -60,7 +71,7 @@ class RepoChecksTests(RepoCase):
             path = os.pathsep.join([path, str(root / "usr" / "bin"), str(root / "cmd")])
         self.environment = dict(os.environ, PATH=path, CALL_LOG=str(self.log), CI="false")
         if not WINDOWS:
-            for name in ("git", "mktemp", "rm", "cp", "xargs", "timeout"):
+            for name in ("git", "mktemp", "rm", "awk", "sed", "timeout"):
                 executable = shutil.which(name)
                 self.assertIsNotNone(executable)
                 (self.bin / name).symlink_to(executable or name)
@@ -70,9 +81,7 @@ class RepoChecksTests(RepoCase):
             "args = sys.argv[1:]",
             "record = [name, *args]",
             "if name == 'gitleaks' and args[0] == 'dir':",
-            "    folder = pathlib.Path(args[-1])",
-            "    found = folder.rglob('*')",
-            "    record.append(sorted(entry.relative_to(folder).as_posix() for entry in found if entry.is_file()))",
+            "    record.append(pathlib.Path(args[args.index('--config') + 1]).read_text(encoding='utf-8'))",
             "with open(os.environ['CALL_LOG'], 'a') as log:",
             "    log.write(json.dumps(record) + '\\n')",
             "if name == 'cargo' and args[0] == 'locate-project':",
@@ -110,23 +119,47 @@ class RepoChecksTests(RepoCase):
     def calls(self) -> list[list[str]]:
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
 
-    def test_ci_scans_only_tracked_nonvendored_files(self) -> None:
+    def write_ci_tree(self, text: str) -> None:
+        self.write(".github/lint/vendored-paths.local.txt", "/local/\n")
+        self.write(".github/lint/gitleaks.toml", SCRIPT.with_name("gitleaks.toml").read_text(encoding="utf-8"))
+        self.write(".gitignore", "build/\n")
         for name in (
             "source.txt",
-            "with spaces.txt",
             "vendor/skip.txt",
             "nested/vendor/skip.txt",
             "external/source/skip.txt",
             "docs/NOTICE.md",
+            "local/skip.txt",
         ):
-            self.write(name, "text\n")
-        _ = (self.root / "junk.txt").write_text("untracked", encoding="utf-8")
+            self.write(name, text)
+        for name in ("junk.txt", "build/out.txt"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            _ = (self.root / name).write_text(text, encoding="utf-8")
         self.environment["CI"] = "true"
+
+    def test_ci_scan_skips_vendored_and_untracked_files_in_place(self) -> None:
+        self.write_ci_tree("text\n")
         result = self.run_runner()
         self.assertEqual(result.returncode, 0, result.stderr)
         scan = next(call for call in self.calls() if call[0] == "gitleaks")
-        self.assertEqual(scan[-1], [".github/lint/vendored-paths.txt", "source.txt", "with spaces.txt"])
-        self.assertFalse(Path(scan[-2]).exists())
+        self.assertEqual(scan[1:3], ["dir", "--config"])
+        self.assertEqual(scan[-2], ".")
+        self.assertTrue(scan[-1].startswith('[extend]\npath = ".github/lint/gitleaks.toml"\n'), scan[-1])
+        for pattern in CI_IGNORED:
+            self.assertIn(f"  '''{pattern}''',\n", scan[-1])
+        self.assertNotIn("source", scan[-1].replace("external/source/", ""))
+
+    @unittest.skipIf(not REAL_GITLEAKS, "gitleaks is required")
+    def test_ci_scan_with_gitleaks_reports_only_own_files(self) -> None:
+        tool = self.bin / "gitleaks"
+        wrapper = lines("#!/bin/bash", f'exec "{Path(REAL_GITLEAKS or "").as_posix()}" "$@"')
+        _ = tool.write_bytes(wrapper.encode("utf-8"))
+        tool.chmod(0o755)
+        self.write_ci_tree(f'key = "{"_".join(("ghp", secrets.token_hex(18)))}"\n')
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        output = (result.stdout + result.stderr).splitlines()
+        self.assertEqual(sorted(line.split()[-1] for line in output if line.startswith("File:")), ["source.txt"])
 
     def test_hook_scans_unpushed_branches(self) -> None:
         result = self.run_runner()

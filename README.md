@@ -115,13 +115,16 @@ shellcheck). My repos all call it from CI.
 
 If your repo has `.github/lint/repo_checks.sh`, it also runs the shared checks. The workflow installs
 the pinned tools with [`setup-lint-tools`](#setup-lint-tools) first. Reinstall the lint baseline to
-add the runner to an existing repo.
+add the runner to an existing repo. Without the runner the job warns, or fails if you set
+`require-repo-checks`.
 
-| input               | default | description                                                          |
-| ------------------- | ------- | -------------------------------------------------------------------- |
-| `pins`              | `warn`  | Passed to `conformance`                                              |
-| `ignore-ecosystems` | none    | Passed to `conformance`                                              |
-| `actionlint`        | `true`  | Run actionlint and shellcheck when the shared runner isn't installed |
+| input                 | default | description                                                          |
+| --------------------- | ------- | -------------------------------------------------------------------- |
+| `pins`                | `warn`  | Passed to `conformance`                                              |
+| `lint-baseline`       | `warn`  | Passed to `conformance`                                              |
+| `ignore-ecosystems`   | none    | Passed to `conformance`                                              |
+| `require-repo-checks` | `false` | Fail instead of warning when `.github/lint/repo_checks.sh` is absent |
+| `actionlint`          | `true`  | Run actionlint and shellcheck when the shared runner isn't installed |
 
 ## Releases
 
@@ -576,6 +579,7 @@ Checks your repo against the shared setup. It fails when
 | ------------------- | --------- | ------------------------------------------------------- |
 | `shared-ref`        | `v1`      | Ref that shared references must use                     |
 | `pins`              | `warn`    | `warn`, `fail` or `off` for stale third-party pins      |
+| `lint-baseline`     | `warn`    | `warn`, `fail` or `off` for stale lint scripts          |
 | `ignore-ecosystems` | none      | Ecosystems the repo leaves out on purpose, one per line |
 | `root`              | workspace | Repo to check                                           |
 
@@ -593,6 +597,12 @@ It works out the ecosystems from tracked files.
 A third-party action pinned to a branch, or to an older major than its latest release, gets a
 warning. `pins: fail` makes it an error and `pins: off` skips the lookups. SHA pins and local
 actions are not checked.
+
+Each `.py` and `.sh` script in `lint/common/.github/lint/`, such as `style_check.py` and
+`repo_checks.sh`, is compared with the repo's `.github/lint/` copy, ignoring line endings. A copy
+that differs means the repo is on an older lint baseline, and gets a warning telling you to rerun
+Install-Lint with `-Force`. `lint-baseline: fail` makes it an error and `lint-baseline: off` skips
+it. Scripts the repo doesn't have are skipped.
 
 ## Setup
 
@@ -667,7 +677,9 @@ gets three tries, 30 seconds apart.
 
 Installs typos 1.52.2, zizmor 1.32.0, gitleaks 8.30.1, cargo-deny 0.20.2 and actionlint 1.7.12 on
 Ubuntu x64. Each release archive is checked against a pinned SHA-256 before extraction. The binaries
-go in the runner's temporary directory and are added to `PATH`.
+go in the runner's temporary directory and are added to `PATH`. They're cached with
+`actions/cache`, keyed on the runner OS, the architecture and every pinned version, so later runs
+skip the downloads until a version changes.
 
 ```yaml
 - uses: RealWhyKnot/workflows/setup-lint-tools@v1
@@ -702,10 +714,32 @@ Pass the same settings you gave `commit-msg-check.yml`.
 | `-ForbiddenBodyPattern` | Reject a message matching this                                            |
 | `-VersionFile`          | File holding the build stamp. Default: `version.txt`.                     |
 | `-VersionInGitDir`      | Keep that file inside `.git` so stamping doesn't leave the worktree dirty |
+| `-PrePush`              | Also install the shared `pre-push` described below                        |
 
 Merge, revert, `fixup!` and `squash!` subjects skip the conventional and body checks.
 
-There is no shared `pre-push`. Each repo keeps its own for its linter.
+The shared `pre-push` runs every lint lane the repo has at the same time and reports each one. It
+asks `.github/lint/pre-push-lane`, which Install-Lint puts in every repo, which lanes apply:
+
+| lane         | when                                                       | runs                                                                            |
+| ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `style`      | `style_check.py` is installed                              | `python -B .github/lint/style_check.py`                                         |
+| `repo`       | `repo_checks.sh` is installed                              | `bash .github/lint/repo_checks.sh`                                              |
+| `shell`      | `check-shell` is installed                                 | `bash .github/lint/check-shell`                                                 |
+| `powershell` | `Invoke-PSLint.ps1` is installed                           | `pwsh -File .github/lint/Invoke-PSLint.ps1`                                     |
+| `python`     | `pystyle.py` is installed                                  | `ruff format --check`, `ruff check --ignore-noqa`, `pyright`, `pystyle.py`      |
+| `rust`       | `rust-style.awk` is installed and there's a root workspace | `cargo fmt --check`, `cargo clippy -D warnings`, `rust-style.awk`               |
+| `csharp`     | `CSharpStyle.cs` is installed                              | `dotnet format --verify-no-changes` when there's one root solution, the checker |
+| `typescript` | `tsconfig.base.json` and `package.json`                    | `tsc --noEmit`, `eslint --max-warnings 0`                                       |
+| `css`        | `stylelint.config.mjs` and `package.json`                  | `stylelint` on tracked style and markup files                                   |
+| `prettier`   | `prettier.config.mjs` and `package.json`                   | `prettier --check .`                                                            |
+
+Project tools come first: `uv run --frozen` for Python, ruff and pyright when there's a `uv.lock`,
+and `node_modules/.bin` for the Node tools. Anything else comes from `PATH`. Run
+`bash .github/lint/pre-push-lane` to list your repo's lanes, or `bash .github/lint/pre-push-lane rust`
+to run one. Put repo-only checks, like tests, in `.githooks/pre-push.local`. It runs with bash as one
+more lane and gets the hook's arguments and the refs on stdin. Each lane gets 900 seconds; set
+`PRE_PUSH_TIMEOUT` to change that.
 
 ### lint
 
@@ -725,9 +759,12 @@ file is already there and differs, it's left alone unless you pass `-Force`.
 `lint/common/` is installed in all repos. `vendored-paths.txt` lists folders that keep their
 upstream style, and the shared copy only has generic names like `vendor/`. `name/` matches a folder
 with that name at any depth and `/path/` matches from the repo root. You list your repo's own
-upstream folders in `.github/lint/vendored-paths.local.txt`, same format. Install-Lint adds those
-to the excludes in the ruff, pyright, ESLint, Stylelint, Prettier and `.editorconfig` configs it
-installs and in its copy of `vendored-paths.txt`, and treats the result as current on the next run.
+upstream folders in `.github/lint/vendored-paths.local.txt`, same format. The checkers in
+`.github/lint/` read both lists, so the installed `vendored-paths.txt` stays the same as the shared
+one. Install-Lint adds your entries to the excludes in the ruff, pyright, ESLint, Stylelint,
+Prettier and `.editorconfig` configs it installs, and treats the result as current on the next run.
+Rerun it after you change the local list. Older installs copied the local entries into
+`vendored-paths.txt`; Install-Lint puts the shared list back when that's the only change.
 The ESLint config also skips anything git ignores, using `git ls-files --others --ignored`.
 Older installs kept these files at the repo root. Install-Lint moves a root
 `vendored-paths.local.txt` into `.github/lint/` and lists the other old copies for you to delete.
@@ -745,10 +782,20 @@ spell check should accept, and `deny.local.toml` next to `deny.toml` for a licen
 Install-Lint with `-Force` after adding or changing one and it merges the file into the installed
 config. In general, `.local.toml` files can only add tables the shared config doesn't already
 define, like `[default.extend-words]` or `[[licenses.exceptions]]`; Install-Lint stops on a repeated
-table. For `typos.local.toml`, `[default]` is merged into the shared `[default]` table:
-`extend-ignore-re` entries are appended (with duplicates skipped), other new `[default]` keys are
-added, and repeating a key the shared `[default]` already sets fails. Any other `.local.toml`,
-`gitleaks.local.toml` included, is an error.
+table. Some shared tables take additions too. Lists in them get your entries appended (with
+duplicates skipped), new keys are added, and repeating any other key the shared table already sets
+fails.
+
+| file               | table          | lists you can extend     |
+| ------------------ | -------------- | ------------------------ |
+| `typos.local.toml` | `[default]`    | `extend-ignore-re`       |
+| `deny.local.toml`  | `[sources]`    | `allow-git`, `allow-org` |
+| `deny.local.toml`  | `[licenses]`   | `allow`, `exceptions`    |
+| `deny.local.toml`  | `[advisories]` | `ignore`                 |
+
+Every key in a `.local.toml` goes under a table header. A key above the first header is an error
+that names the line, because TOML would put it in the root table, not the one you meant. Any other
+`.local.toml`, `gitleaks.local.toml` included, is an error.
 
 `style_check.py` and the `style_*.py` modules beside it check things the linters can't: comments and
 inline suppressions in Rust, C# and Python; source files over 600 lines; single-letter generic
@@ -764,9 +811,8 @@ repo.
 python -B .github/lint/style_check.py
 ```
 
-It also fails if `vendored-paths.local.txt` has an entry the installed `vendored-paths.txt` lacks,
-because the other configs won't have it either until Install-Lint runs again. Exit code 1 means it
-found something and 2 means it couldn't run, for example because a local entry is badly formatted.
+Exit code 1 means it found something and 2 means it couldn't run, for example because a local
+vendored entry is badly formatted.
 
 Run `bash .github/lint/repo_checks.sh` from your pre-push hook and CI. It checks spelling, workflows
 and composite actions, secrets, and every Cargo workspace. Set `CI=true` to scan tracked checkout

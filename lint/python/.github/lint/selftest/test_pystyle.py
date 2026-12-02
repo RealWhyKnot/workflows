@@ -338,6 +338,20 @@ class LayoutTest(unittest.TestCase):
             sources = pystyle.walk(root).sources
             self.assertEqual([path.relative_to(root).as_posix() for path in sources], ["good.py"])
 
+    def test_local_vendored_list_is_read_from_the_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "upstream").mkdir()
+            (root / "upstream" / "Bad-Name.py").write_text("", encoding="utf-8")
+            (root / "good.py").write_text("", encoding="utf-8")
+            (root / ".github" / "lint").mkdir(parents=True)
+            (root / pystyle.LOCAL_FILE).write_text("\n/upstream/\n", encoding="utf-8")
+            git = ["git", "-C", folder]
+            subprocess.run([*git, "init", "-q"], check=True, timeout=30, creationflags=NO_WINDOW)
+            subprocess.run([*git, "add", "upstream", "good.py"], check=True, timeout=30, creationflags=NO_WINDOW)
+            sources = pystyle.walk(root).sources
+            self.assertEqual([path.relative_to(root).as_posix() for path in sources], ["good.py"])
+
     def test_rooted_file_entries_match_only_that_file(self) -> None:
         entries = ["/docs/notice.py", "/external/"]
         self.assertTrue(pystyle.is_vendored("docs/notice.py", entries))

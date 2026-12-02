@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 VENDORED_FILE = "vendored-paths.txt"
 VENDORED_PLACES = (".", "../../../common/.github/lint")
+LOCAL_FILE = ".github/lint/vendored-paths.local.txt"
 MODULE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 BUILD_SYSTEM = re.compile(r"^\[build-system\]", re.MULTILINE)
 BROAD_EXCEPTIONS = frozenset({"Exception", "BaseException", "builtins.Exception", "builtins.BaseException"})
@@ -99,10 +100,7 @@ class FileCheck:
 
 
 def display(path: Path) -> str:
-    try:
-        return str(path.relative_to(Path.cwd()))
-    except ValueError:
-        return str(path)
+    return str(path.relative_to(Path.cwd())) if path.is_relative_to(Path.cwd()) else str(path)
 
 
 def import_aliases(tree: ast.Module) -> dict[str, str]:
@@ -444,9 +442,10 @@ def vendored_list() -> Path:
     raise FileNotFoundError(message)
 
 
-def vendored_entries() -> list[str]:
-    lines = vendored_list().read_text(encoding="utf-8").splitlines()
-    return [line.strip() for line in lines if line.strip()]
+def vendored_entries(root: Path | None = None) -> list[str]:
+    lists = [vendored_list(), *([root / LOCAL_FILE] if root else [])]
+    lines = [line.strip() for path in lists if path.is_file() for line in path.read_text(encoding="utf-8").splitlines()]
+    return [line for line in lines if line]
 
 
 def is_vendored(relative: str, entries: list[str]) -> bool:
@@ -479,7 +478,7 @@ def tracked_files(root: Path) -> list[str]:
 def walk(root: Path) -> Listing:
     if root.is_file():
         return Listing([root], [])
-    entries = vendored_entries()
+    entries = vendored_entries(root)
     kept = [root / name for name in tracked_files(root) if not is_vendored(name, entries)]
     sources = sorted(path for path in kept if path.suffix == ".py" and path.is_file())
     projects = sorted(path for path in kept if path.name == "pyproject.toml" and path.is_file())

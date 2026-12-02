@@ -50,7 +50,8 @@ try {
         foreach ($file in @('App.slnx', 'Directory.Build.props', '.editorconfig', '.gitattributes')) {
             [IO.File]::WriteAllText((Join-Path $case.Root $file), '')
         }
-        [IO.File]::WriteAllText((Join-Path $case.Root '.github/lint/vendored-paths.txt'), "vendor/`n/external/`n")
+        [IO.File]::WriteAllText((Join-Path $case.Root '.github/lint/vendored-paths.txt'), "vendor/`n")
+        [IO.File]::WriteAllText((Join-Path $case.Root '.github/lint/vendored-paths.local.txt'), "/external/`n")
         $globalJson = @{ sdk = @{ version = $case.Version; rollForward = $case.Roll } } | ConvertTo-Json -Depth 2
         [IO.File]::WriteAllText((Join-Path $case.Root 'global.json'), $globalJson)
         $lockPath = Join-Path $case.Root $case.Path

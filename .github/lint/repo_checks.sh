@@ -16,8 +16,14 @@ if [[ ! -f .github/lint/vendored-paths.txt ]]; then
   printf '.github/lint/vendored-paths.txt is missing. Run Install-Lint again.\n' >&2
   exit 1
 fi
+files=$(mktemp)
+leak_config=$(mktemp)
+trap 'rm -f -- "${files}" "${leak_config}"' EXIT
+lists=(.github/lint/vendored-paths.txt)
+[[ ! -f .github/lint/vendored-paths.local.txt ]] || lists+=(.github/lint/vendored-paths.local.txt)
+awk 1 "${lists[@]}" >"${files}"
 vendored=()
-while IFS= read -r entry || [[ -n ${entry} ]]; do
+while IFS= read -r entry; do
   entry=${entry%$'\r'}
   case ${entry} in
     '') ;;
@@ -27,12 +33,8 @@ while IFS= read -r entry || [[ -n ${entry} ]]; do
       exit 1
       ;;
   esac
-done <.github/lint/vendored-paths.txt
+done <"${files}"
 workflows=() actions=() manifests=()
-declare -A own_files=()
-files=$(mktemp)
-scan_directory=''
-trap 'rm -f -- "${files}"; if [[ -n ${scan_directory} ]]; then rm -rf -- "${scan_directory}"; fi' EXIT
 git ls-files --cached --others --exclude-standard -z >"${files}"
 while IFS= read -r -d '' file; do
   [[ -f ${file} ]] || continue
@@ -45,7 +47,6 @@ while IFS= read -r -d '' file; do
     esac
   done
   [[ ${vendored_file} == false ]] || continue
-  own_files[${file}]=1
   case ${file} in
     .github/workflows/*.yml | .github/workflows/*.yaml) workflows+=("${file}") ;;
     action.yml | */action.yml | action.yaml | */action.yaml) actions+=("${file}") ;;
@@ -64,23 +65,21 @@ if ((${#workflows[@]} + ${#actions[@]} > 0)); then
   require_tool zizmor
   zizmor --offline --strict-collection --config .github/zizmor.yml "${workflows[@]}" "${actions[@]}"
 fi
-leak_options=(--config "${root}/.github/lint/gitleaks.toml" --no-banner --redact --verbose
-  --ignore-gitleaks-allow --gitleaks-ignore-path /dev/null)
+leak_options=(--no-banner --redact --verbose --ignore-gitleaks-allow --gitleaks-ignore-path /dev/null)
 if [[ ${CI:-false} == true ]]; then
-  scan_directory=$(mktemp -d)
-  git ls-files --cached -z >"${files}"
-  tracked=()
-  while IFS= read -r -d '' file; do
-    if [[ ! -L ${file} && -n ${own_files[${file}]:-} ]]; then
-      tracked+=("${file}")
-    fi
-  done <"${files}"
-  if ((${#tracked[@]} > 0)); then
-    printf '%s\0' "${tracked[@]}" | xargs -0 cp --parents --target-directory="${scan_directory}" --
-  fi
-  gitleaks dir "${leak_options[@]}" "${scan_directory}"
+  {
+    printf '[extend]\npath = ".github/lint/gitleaks.toml"\n\n[[allowlists]]\npaths = [\n'
+    printf "  '''^\\\\.git/''',\n"
+    {
+      printf '%s\n' "${vendored[@]}"
+      git -c core.quotepath=off ls-files --others --directory | sed 's#^#/#'
+    } | sed -e 's/[][\\.*^$+?(){}|]/\\&/g' -e "s#^/\(.*/\)\$#  '''^\1''',#" \
+      -e "s#^/\(.*\)\$#  '''^\1\$''',#" -e "s#^\([^ ].*\)\$#  '''(^|/)\1''',#"
+    printf ']\n'
+  } >"${leak_config}"
+  gitleaks dir --config "${leak_config}" "${leak_options[@]}" .
 else
-  gitleaks git "${leak_options[@]}" --log-opts="--branches --not --remotes" .
+  gitleaks git --config .github/lint/gitleaks.toml "${leak_options[@]}" --log-opts="--branches --not --remotes" .
 fi
 declare -A checked=()
 for manifest in "${manifests[@]}"; do

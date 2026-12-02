@@ -300,6 +300,14 @@ function Merge-LocalToml {
     $repeated = [System.Collections.Generic.List[string]]::new()
     $collisions = [System.Collections.Generic.List[string]]::new()
     foreach ($section in @(Get-TomlSection -Text $Addition)) {
+        if (-not $section.Name) {
+            $loose = @(Read-TomlEntry -Text $Addition.Substring(0, $section.End))
+            if ($loose.Count -gt 0) {
+                $line = Get-LineNumber -Text $Addition -Index $loose[0].ValueStart
+                $hint = 'Put it under its table header, like [sources].'
+                throw "line ${line}: $($loose[0].Key) comes before any table. $hint"
+            }
+        }
         if (-not $section.Name -or $section.Name -notin $tables) {
             $null = $kept.Append($Addition.Substring($section.Start, $section.End - $section.Start))
             continue

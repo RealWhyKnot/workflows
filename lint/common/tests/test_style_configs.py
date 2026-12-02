@@ -106,6 +106,23 @@ class ConfigTests(RepoCase):
             ]
         )
 
+    def test_installed_checkers_belong_in_lint(self) -> None:
+        names = [
+            "check-shell",
+            "deny.toml",
+            "gitleaks.toml",
+            "Invoke-ShellChecks.ps1",
+            "pre-push-lane",
+            "repo_checks.sh",
+            "style_imports.py",
+            "typos.toml",
+        ]
+        for name in names:
+            self.write(name, "")
+        self.write(".github/lint/pre-push-lane", "")
+        self.write(".github/lint/typos.toml", "")
+        self.assert_findings(sorted(f"{name}: belongs in .github/lint/ (GEN-5)" for name in names))
+
     def test_cargo_and_csproj_overrides(self) -> None:
         self.write("Cargo.toml", lines("[workspace]", "members = []", "[workspace.lints.clippy]", "all = 'deny'"))
         self.write("good/Cargo.toml", lines("[package]", "name = 'good'", "[lints]", "workspace = true"))

@@ -234,6 +234,24 @@ if ($bash) {
 
 Assert -Name 'the installer exists' -Condition (Test-Path -LiteralPath (Join-Path $script:hooksDir 'Install-Hooks.ps1'))
 
+$installRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('install-hooks-' + [System.Guid]::NewGuid().ToString('N'))
+try {
+    $null = New-Item -ItemType Directory -Path $installRoot -Force
+    $null = Invoke-Git @('-C', $installRoot, 'init', '--quiet')
+    $installer = Join-Path $script:hooksDir 'Install-Hooks.ps1'
+    $null = & $installer -RepoRoot $installRoot -NoStamp *>&1
+    $installed = Join-Path $installRoot '.githooks'
+    Assert -Name 'pre-push is left out by default' -Condition (
+        -not (Test-Path -LiteralPath (Join-Path $installed 'pre-push')))
+    $null = & $installer -RepoRoot $installRoot -NoStamp -PrePush *>&1
+    $copied = Join-Path $installed 'pre-push'
+    $shipped = [System.IO.File]::ReadAllText((Join-Path $script:hooksDir 'pre-push')) -replace "`r`n", "`n"
+    Assert -Name '-PrePush installs the shared pre-push' -Condition (
+        (Test-Path -LiteralPath $copied) -and [System.IO.File]::ReadAllText($copied) -ceq $shipped)
+} finally {
+    Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if ($script:failures -gt 0) { Write-Host "`n$($script:failures) check(s) failed."; exit 1 }
 Write-Host "`nAll checks passed."
 exit 0

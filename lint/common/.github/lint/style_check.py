@@ -200,14 +200,6 @@ def vendored_paths(entries: list[str]) -> VendoredPaths:
     return VendoredPaths(frozenset(names), prefixes, files)
 
 
-def unfolded(shared: list[str], local: list[str]) -> list[Finding]:
-    return [
-        Finding(f"{LINT_DIR}/{LOCAL_FILE}", 0, f"{entry} isn't in {VENDORED_FILE} yet. Run Install-Lint again (GEN-1)")
-        for entry in local
-        if entry not in shared
-    ]
-
-
 def tracked_files(root: Path) -> list[str]:
     git = shutil.which("git")
     if git is None:
@@ -293,9 +285,7 @@ def main() -> int:
         sys.stderr.write(f"can't list the files in {root} with git: {error}\n")
         return 2
     findings = apply_approvals(root, findings, approvals)
-    findings += unslashed(root, local_path, local)
-    if list_path.parent == lint:
-        findings = sorted(findings + unfolded(shared, local))
+    findings = sorted(findings + unslashed(root, local_path, local))
     for finding in findings:
         sys.stdout.write(finding.render() + "\n")
     if findings:

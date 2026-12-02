@@ -26,6 +26,11 @@ class RustStyleTests(RepoCase):
             creationflags=NO_WINDOW,
         )
 
+    def test_local_vendored_list_skips_its_files(self) -> None:
+        self.write(".github/lint/vendored-paths.local.txt", lines("/src/"))
+        result = self.check_rust(lines('fn run() { value.expect("short"); }'))
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
     def test_char_and_comment_braces_do_not_hide_production(self) -> None:
         for content in [
             "let brace = '{';",
