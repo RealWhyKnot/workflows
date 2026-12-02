@@ -740,12 +740,15 @@ labels, shorthand destructuring, constructor parameter properties and imports wi
 Install-Lint also adds vendored paths to the typos and gitleaks configs. Gitleaks keeps its default
 secret-detection rules; only vendored paths are allowed through.
 
-Two configs take repo additions: `typos.local.toml` next to `typos.toml` for names the spell check
-should accept, and `deny.local.toml` next to `deny.toml` for a licence exception. Run Install-Lint
-with `-Force` after adding or changing one and it appends the file to the installed config. Only add
-tables the shared config doesn't have, like `[default.extend-words]` or `[[licenses.exceptions]]`;
-Install-Lint stops on a repeated table. Any other `.local.toml`, `gitleaks.local.toml` included, is an
-error.
+Two configs take repo additions: `typos.local.toml` next to `typos.toml` for names or patterns the
+spell check should accept, and `deny.local.toml` next to `deny.toml` for a licence exception. Run
+Install-Lint with `-Force` after adding or changing one and it merges the file into the installed
+config. In general, `.local.toml` files can only add tables the shared config doesn't already
+define, like `[default.extend-words]` or `[[licenses.exceptions]]`; Install-Lint stops on a repeated
+table. For `typos.local.toml`, `[default]` is merged into the shared `[default]` table:
+`extend-ignore-re` entries are appended (with duplicates skipped), other new `[default]` keys are
+added, and repeating a key the shared `[default]` already sets fails. Any other `.local.toml`,
+`gitleaks.local.toml` included, is an error.
 
 `style_check.py` and the `style_*.py` modules beside it check things the linters can't: comments and
 inline suppressions in Rust, C# and Python; source files over 600 lines; single-letter generic

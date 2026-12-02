@@ -29,6 +29,55 @@ function Invoke-Install {
     [pscustomobject]@{ Code = $code; Text = $lines -join "`n" }
 }
 
+function Find-TomlReader {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    foreach ($name in @('python3', 'python')) {
+        $commands = @(Get-Command -Name $name -CommandType Application -ErrorAction SilentlyContinue)
+        foreach ($command in $commands) {
+            if ($command.Source -match '[\\/]WindowsApps[\\/]') {
+                continue
+            }
+            $null = & { $ErrorActionPreference = 'Continue'; & $command.Source -I -c 'import tomllib' 2>&1 }
+            if ($LASTEXITCODE -eq 0) {
+                return $command.Source
+            }
+        }
+    }
+    ''
+}
+
+function Read-TomlFile {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([string] $Python, [string] $Path)
+    $reader = 'import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], ''rb''))))'
+    $json = @(& $Python -I -c $reader $Path)
+    if ($LASTEXITCODE -ne 0) { throw "tomllib could not read $Path" }
+    ConvertFrom-Json -InputObject ($json -join "`n")
+}
+
+Import-Module (Join-Path $PSScriptRoot 'LocalToml.psm1') -Force
+$sharedTypos = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'common/.github/lint/typos.toml'))
+$shaIgnore = "[default]`nextend-ignore-re = [`n  '\([0-9a-f]{7,40}\)',`n]`n"
+Assert-Check -Name 'shared typos config ignores parenthesized commit hashes' -Condition (
+    $sharedTypos.StartsWith($shaIgnore))
+$listKeys = @{ '[default]' = @('extend-ignore-re') }
+$collision = @{
+    Text      = "[default]`nlocale = `"en-us`"`n"
+    Addition  = "[default]`nlocale = `"en-gb`""
+    Mergeable = $listKeys
+}
+$merged = Merge-LocalToml @collision
+Assert-Check -Name 'a local [default] key the baseline sets is reported' -Condition (
+    @($merged.Collisions) -contains 'locale in [default]')
+$merged = Merge-LocalToml -Text (@('[advisories]', 'version = 2') -join "`n") -Addition "[advisories]`nignore = []"
+Assert-Check -Name 'tables merge only when the caller allows it' -Condition (
+    @($merged.Repeated) -contains '[advisories]')
+$python = Find-TomlReader
+if (-not $python) { Write-Host 'skip tomllib checks: no Python 3.11 or newer on PATH' }
+
 Import-Module (Join-Path $PSScriptRoot 'VendoredPaths.psm1') -Force
 $mixedPattern = Get-VendoredPattern -Entry @('vendor/', '/rooted/')
 Assert-Check -Name 'unrooted entries in a mixed list match nested vendor paths' -Condition (
@@ -148,6 +197,84 @@ try {
     $after = [IO.File]::ReadAllText((Join-Path $sandbox '.github/lint/typos.toml'))
     Assert-Check -Name 'a local file cannot repeat a shared table' -Condition (
         $result.Code -eq 1 -and $result.Text -match 'repeats \[files\]' -and $after -ceq $typos)
+    [IO.File]::WriteAllText($extra, "[default]`nlocale = `"en-us`"`n`n[files]`nextend-exclude = []`n")
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Force = $true }
+    $after = [IO.File]::ReadAllText((Join-Path $sandbox '.github/lint/typos.toml'))
+    Assert-Check -Name 'a mergeable [default] does not let [files] through' -Condition (
+        $result.Code -eq 1 -and $result.Text -match 'repeats \[files\]' -and $after -ceq $typos)
+    [IO.File]::WriteAllText($extra, "[default]`nextend-ignore-re = ['abc]`n")
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Force = $true }
+    $after = [IO.File]::ReadAllText((Join-Path $sandbox '.github/lint/typos.toml'))
+    Assert-Check -Name 'an unreadable local file is reported' -Condition (
+        $result.Code -eq 1 -and $result.Text -match "can't read .*typos\.local\.toml" -and $after -ceq $typos)
+    Assert-Check -Name 'installed typos config ignores parenthesized commit hashes' -Condition (
+        $typos.StartsWith($shaIgnore))
+    $sha = '\([0-9a-f]{7,40}\)'
+    $codepoint = 'U\+[0-9A-F]{4,6}(-[0-9A-F]{4,6})?'
+    $quoted = '"quoted, value"'
+    $layouts = [ordered]@{
+        'single-line' = @(
+            '[default]'
+            "extend-ignore-re = ['$codepoint', `"Event-Source`", `"\`"quoted, value\`"`"]"
+            ''
+            '[default.extend-words]'
+            'Wexley = "Wexley"'
+        )
+        'multi-line'  = @(
+            '# Local patterns'
+            '[default]'
+            'extend-ignore-re = [ # one per line'
+            "  '$codepoint',"
+            "  '$sha',"
+            '  "Event-Source", # event source'
+            '  "\"quoted, value\"",'
+            '  "\\([0-9a-f]{7,40}\\)"'
+            ']'
+            ''
+            '[default.extend-words]'
+            'Wexley = "Wexley"'
+        )
+    }
+    foreach ($layout in $layouts.Keys) {
+        [IO.File]::WriteAllText($extra, ($layouts[$layout] -join "`r`n") + "`r`n")
+        $result = Invoke-Install -Root $sandbox -Parameters @{ Force = $true }
+        $merged = [IO.File]::ReadAllText((Join-Path $sandbox '.github/lint/typos.toml'))
+        $expected = "[default]`nextend-ignore-re = [`n  '$sha',`n  '$codepoint',`n  `"Event-Source`",`n" +
+        "  `"\`"quoted, value\`"`",`n]`n`n[files]`n"
+        Assert-Check -Name "a $layout local extend-ignore-re joins the shared one" -Condition (
+            $result.Code -eq 0 -and $merged.StartsWith($expected) -and
+            $merged.EndsWith("]`n`n[default.extend-words]`nWexley = `"Wexley`"`n"))
+        $result = Invoke-Install -Root $sandbox
+        Assert-Check -Name "a $layout merge stays current" -Condition (
+            $result.Code -eq 0 -and $result.Text.Contains('typos.toml is already current'))
+        if ($python) {
+            $config = Read-TomlFile -Python $python -Path (Join-Path $sandbox '.github/lint/typos.toml')
+            $patterns = @($config.default.'extend-ignore-re')
+            Assert-Check -Name "tomllib reads the $layout merge with each pattern once" -Condition (
+                ($patterns -join '|') -ceq (@($sha, $codepoint, 'Event-Source', $quoted) -join '|') -and
+                $config.default.'extend-words'.Wexley -ceq 'Wexley' -and
+                @($config.files.'extend-exclude') -contains '/docs/NOTICE.md')
+        }
+    }
+    [IO.File]::WriteAllText($extra, "[default]`nextend-ignore-re = ['$sha']`n")
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Force = $true }
+    $merged = [IO.File]::ReadAllText((Join-Path $sandbox '.github/lint/typos.toml'))
+    Assert-Check -Name 'a local copy of the shared pattern changes nothing' -Condition (
+        $result.Code -eq 0 -and $merged -ceq $typos)
+    [IO.File]::WriteAllText($extra, "[default]`nlocale = `"en-us`"`n`n[default.extend-words]`nWexley = `"Wexley`"`n")
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Force = $true }
+    $merged = [IO.File]::ReadAllText((Join-Path $sandbox '.github/lint/typos.toml'))
+    Assert-Check -Name 'new [default] keys land in the shared [default]' -Condition (
+        $result.Code -eq 0 -and
+        $merged.StartsWith("[default]`nextend-ignore-re = [`n  '$sha',`n]`nlocale = `"en-us`"`n`n[files]`n") -and
+        $merged.EndsWith("]`n`n[default.extend-words]`nWexley = `"Wexley`"`n"))
+    $result = Invoke-Install -Root $sandbox
+    Assert-Check -Name 'a merged [default] key stays current' -Condition ($result.Code -eq 0)
+    if ($python) {
+        $config = Read-TomlFile -Python $python -Path (Join-Path $sandbox '.github/lint/typos.toml')
+        Assert-Check -Name 'tomllib reads merged [default] keys' -Condition (
+            $config.default.locale -ceq 'en-us' -and $config.default.'extend-words'.Wexley -ceq 'Wexley')
+    }
     Remove-Item -LiteralPath $extra
     $leaks = Join-Path $sandbox '.github/lint/gitleaks.local.toml'
     [IO.File]::WriteAllText($leaks, "[allowlist]`npaths = ['''.*''']`n")

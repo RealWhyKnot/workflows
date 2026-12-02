@@ -12,6 +12,7 @@ Set-StrictMode -Version Latest
 Import-Module -Name (Join-Path $PSScriptRoot 'VendoredPaths.psm1')
 Import-Module -Name (Join-Path $PSScriptRoot 'InstallRules.psm1')
 Import-Module -Name (Join-Path $PSScriptRoot 'MergeSettings.psm1')
+Import-Module -Name (Join-Path $PSScriptRoot 'LocalToml.psm1')
 
 $extensions = @{
     rust       = @('.rs')
@@ -230,22 +231,30 @@ foreach ($key in $plan.Keys) {
                 continue
             }
             $addition = ([IO.File]::ReadAllText($extra) -replace "`r`n", "`n").Trim()
-            $header = '(?m)^\s*(\[[^\[\]]+\])\s*$'
-            $tables = @(foreach ($match in [regex]::Matches($text, $header)) { $match.Groups[1].Value })
-            $repeated = @(foreach ($match in [regex]::Matches($addition, $header)) {
-                    if ($match.Groups[1].Value -in $tables) {
-                        $match.Groups[1].Value
-                    }
-                })
-            if ($repeated.Count -gt 0) {
-                $list = $repeated -join ', '
+            $mergeable = @{}
+            if ((Split-Path -Leaf $key) -eq 'typos.toml') {
+                $mergeable['[default]'] = @('extend-ignore-re')
+            }
+            try {
+                $merged = Merge-LocalToml -Text $text -Addition $addition -Mergeable $mergeable
+            } catch [System.Management.Automation.RuntimeException] {
+                Write-Host "${names}: can't read $extraKey, $($_.Exception.Message)"
+                $hasPendingChanges = $true
+                continue
+            }
+            if ($merged.Repeated.Count -gt 0) {
+                $list = $merged.Repeated -join ', '
                 Write-Host "${names}: $extraKey repeats $list from $key. Only add tables $key doesn't have."
                 $hasPendingChanges = $true
                 continue
             }
-            if ($addition) {
-                $text = $text.TrimEnd("`n") + "`n`n" + $addition + "`n"
+            if ($merged.Collisions.Count -gt 0) {
+                $list = $merged.Collisions -join ', '
+                Write-Host "${names}: $extraKey sets $list, which $key already sets. Leave them out of $extraKey."
+                $hasPendingChanges = $true
+                continue
             }
+            $text = $merged.Text
         }
     }
     $destination = Join-Path $root $key
