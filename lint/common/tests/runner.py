@@ -60,7 +60,8 @@ def run_tests(test_ids: list[str]) -> int:
         return 1
     started = time.monotonic()
     outcomes: list[Outcome] = []
-    workers = max(1, min(len(test_ids), os.cpu_count() or 1))
+    default_workers = max(1, (os.cpu_count() or 1) // 2) if sys.platform == "win32" else (os.cpu_count() or 1)
+    workers = max(1, min(len(test_ids), default_workers))
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for future in as_completed(pool.submit(run_one, test_id) for test_id in test_ids):
             outcome = future.result()

@@ -708,25 +708,26 @@ already-installed hooks without touching `hook-config` or a custom `pre-push`, r
 pwsh path/to/workflows/hooks/Install-Hooks.ps1 -RepoRoot . -Refresh
 ```
 
-Without `-Force` or `-Refresh`, `Install-Hooks.ps1` leaves edited hooks alone. With `-Force` and no
-config flags, it preserves an existing `hook-config` and skips creating `prepare-commit-msg` when
-`hook-config` sets `CHECK_STAMP=0`.
+Without `-Force` or `-Refresh`, `Install-Hooks.ps1` leaves edited hooks alone. Any run without
+config flags (unless you pass `-ResetConfig`) preserves an existing `hook-config` and skips
+creating `prepare-commit-msg` when `hook-config` sets `CHECK_STAMP=0`. `-Refresh` fails if no
+shared hooks exist to refresh.
 
 Pass the same settings you gave `commit-msg-check.yml`.
 
-| flag                    | effect                                                                              |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| `-StampPattern`         | Narrow what counts as a build stamp                                                 |
-| `-NoStamp`              | Turn off build stamps and skip installing `prepare-commit-msg`                      |
-| `-CheckConventional`    | Also require conventional subjects                                                  |
-| `-ConventionalPattern`  | Regex for a conventional subject, if not the default                                |
-| `-ForbiddenBodyPattern` | Reject a message matching this                                                      |
-| `-VersionFile`          | File holding the build stamp. Default: `version.txt`.                               |
-| `-VersionInGitDir`      | Keep that file inside `.git` so stamping doesn't leave the worktree dirty           |
-| `-PrePush`              | Also install the shared `pre-push` described below                                  |
-| `-Refresh`              | Update only shared hooks already in `.githooks/`; keep `hook-config` and `pre-push` |
-| `-ResetConfig`          | Remove an existing `.githooks/hook-config` so the defaults apply                    |
-| `-Force`                | Overwrite hooks that differ from the shared copies                                  |
+| flag                    | effect                                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| `-StampPattern`         | Narrow what counts as a build stamp                                                                     |
+| `-NoStamp`              | Turn off build stamps and skip installing `prepare-commit-msg`                                          |
+| `-CheckConventional`    | Also require conventional subjects                                                                      |
+| `-ConventionalPattern`  | Regex for a conventional subject, if not the default                                                    |
+| `-ForbiddenBodyPattern` | Reject a message matching this                                                                          |
+| `-VersionFile`          | File holding the build stamp. Default: `version.txt`.                                                   |
+| `-VersionInGitDir`      | Keep that file inside `.git` so stamping doesn't leave the worktree dirty                               |
+| `-PrePush`              | Also install the shared `pre-push` described below                                                      |
+| `-Refresh`              | Update only shared hooks already in `.githooks/`; keep `hook-config` and `pre-push` (unless `-PrePush`) |
+| `-ResetConfig`          | Remove an existing `.githooks/hook-config` so the defaults apply                                        |
+| `-Force`                | Overwrite hooks that differ from the shared copies                                                      |
 
 Merge, revert, `fixup!` and `squash!` subjects skip the conventional and body checks.
 

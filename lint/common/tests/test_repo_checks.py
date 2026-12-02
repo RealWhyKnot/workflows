@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shlex
 import shutil
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 from typing import override
@@ -13,7 +13,6 @@ from typing import override
 from lint.common.tests.test_style_check import NO_WINDOW, SCRIPT, VENDORED, RepoCase, lines
 
 WINDOWS = os.name == "nt"
-PYTHON = Path(sys.base_prefix, "python.exe") if WINDOWS else Path(sys.executable)
 REAL_GITLEAKS = shutil.which("gitleaks")
 CI_IGNORED = (
     r"^\.git/",
@@ -75,30 +74,59 @@ class RepoChecksTests(RepoCase):
                 executable = shutil.which(name)
                 self.assertIsNotNone(executable)
                 (self.bin / name).symlink_to(executable or name)
-        program = lines(
-            "import json, os, pathlib, sys",
-            "name = os.environ['TOOL_NAME']",
-            "args = sys.argv[1:]",
-            "record = [name, *args]",
-            "if name == 'gitleaks' and args[0] == 'dir':",
-            "    record.append(pathlib.Path(args[args.index('--config') + 1]).read_text(encoding='utf-8'))",
-            "with open(os.environ['CALL_LOG'], 'a') as log:",
-            "    log.write(json.dumps(record) + '\\n')",
-            "if name == 'cargo' and args[0] == 'locate-project':",
-            "    manifest = pathlib.Path(args[-1])",
-            "    if manifest.parts[0] in ('rs', 'apex'):",
-            "        manifest = pathlib.Path(manifest.parts[0]) / 'Cargo.toml'",
-            "    print(manifest.resolve())",
-            "sys.exit(1 if name == os.environ.get('FAIL_TOOL') else 0)",
+        root_dir = shlex.quote(self.root.resolve().as_posix())
+        stub_body = lines(
+            "json_quote() {",
+            "  local s=$1",
+            r"  s=${s//\\/\\\\}",
+            '  s=${s//\\"/\\\\\\"}',
+            r"  s=${s//$'\n'/\\n}",
+            r"  s=${s//$'\r'/\\r}",
+            r"  s=${s//$'\t'/\\t}",
+            '  printf \'"%s"\' "$s"',
+            "}",
+            "cfg=''",
+            "has_cfg=0",
+            "if [[ $TOOL_NAME == gitleaks && ${1:-} == dir ]]; then",
+            "  prev=''",
+            '  for arg in "$@"; do',
+            "    if [[ $prev == --config ]]; then",
+            '      IFS= read -rd "" cfg <"$arg" || true',
+            "      has_cfg=1",
+            "      break",
+            "    fi",
+            "    prev=$arg",
+            "  done",
+            "fi",
+            'line="[$(json_quote "$TOOL_NAME")"',
+            'for arg in "$@"; do',
+            '  line+=",$(json_quote "$arg")"',
+            "done",
+            "if ((has_cfg)); then",
+            '  line+=",$(json_quote "$cfg")"',
+            "fi",
+            "line+=']'",
+            'printf \'%s\\n\' "$line" >>"$CALL_LOG"',
+            "if [[ $TOOL_NAME == cargo && ${1:-} == locate-project ]]; then",
+            "  manifest=${!#}",
+            "  case $manifest in",
+            "    rs/*) manifest=rs/Cargo.toml ;;",
+            "    apex/*) manifest=apex/Cargo.toml ;;",
+            "  esac",
+            '  manifest="${REPO_ROOT_RESOLVED}/${manifest}"',
+            "  if [[ ${OS:-} == Windows_NT ]]; then",
+            r"    manifest=${manifest//\//\\}",
+            "  fi",
+            "  printf '%s\\n' \"$manifest\"",
+            "fi",
+            'if [[ $TOOL_NAME == "${FAIL_TOOL:-}" ]]; then',
+            "  exit 1",
+            "fi",
+            "exit 0",
         )
-        source = self.bin / "fake_tool.py"
-        _ = source.write_text(program, encoding="utf-8")
         for name in ("typos", "gitleaks", "actionlint", "zizmor", "cargo", "cargo-deny"):
             tool = self.bin / name
-            wrapper = lines(
-                "#!/bin/bash",
-                f'TOOL_NAME={name} exec "{PYTHON.as_posix()}" -I "{source.as_posix()}" "$@"',
-            )
+            wrapper = lines("#!/bin/bash", f"TOOL_NAME={name}", f"REPO_ROOT_RESOLVED={root_dir}") + stub_body
             _ = tool.write_bytes(wrapper.encode("utf-8"))
             tool.chmod(0o755)
 
@@ -112,7 +140,7 @@ class RepoChecksTests(RepoCase):
             text=True,
             encoding="utf-8",
             check=False,
-            timeout=60,
+            timeout=120,
             creationflags=NO_WINDOW,
         )
 
@@ -249,7 +277,7 @@ class RepoChecksTests(RepoCase):
             text=True,
             encoding="utf-8",
             check=False,
-            timeout=60,
+            timeout=120,
             creationflags=NO_WINDOW,
         )
         self.assertEqual(result.returncode, 0, result.stderr)

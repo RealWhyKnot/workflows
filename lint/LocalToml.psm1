@@ -97,6 +97,8 @@ function ConvertFrom-TomlKey {
             }
             if ($index -lt $Key.Length -and $Key[$index] -ceq '.') {
                 $index++
+            } elseif ($index -lt $Key.Length) {
+                throw [System.FormatException]::new("Invalid TOML key: $Key")
             }
         } else {
             $dot = $Key.IndexOf('.', $index)

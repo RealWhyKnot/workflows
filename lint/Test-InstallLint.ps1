@@ -267,6 +267,11 @@ try {
     $after = [IO.File]::ReadAllText((Join-Path $sandbox '.github/lint/typos.toml'))
     Assert-Check -Name 'an unreadable local file is reported' -Condition (
         $result.Code -eq 1 -and $result.Text -match "can't read .*typos\.local\.toml" -and $after -ceq $typos)
+    [IO.File]::WriteAllText($extra, "[default]`n`"locale`"x = `"en-us`"`n")
+    $result = Invoke-Install -Root $sandbox -Parameters @{ Force = $true }
+    $after = [IO.File]::ReadAllText((Join-Path $sandbox '.github/lint/typos.toml'))
+    Assert-Check -Name 'trailing text after a quoted key is rejected' -Condition (
+        $result.Code -eq 1 -and $result.Text -match 'Invalid TOML key' -and $after -ceq $typos)
     Assert-Check -Name 'installed typos config ignores parenthesized commit hashes' -Condition (
         $typos.StartsWith($shaIgnore))
     $sha = '\([0-9a-f]{7,40}\)'

@@ -39,34 +39,38 @@ if ($ResetConfig -and $hasConfigFlag) {
 
 $root = (Resolve-Path -LiteralPath $RepoRoot).Path
 $target = Join-Path $root '.githooks'
-$null = New-Item -ItemType Directory -Path $target -Force
 $configPath = Join-Path $target 'hook-config'
 $hasExistingConfig = Test-Path -LiteralPath $configPath -PathType Leaf
 
 $existingNoStamp = $false
 if ($hasExistingConfig -and -not $hasConfigFlag -and -not $ResetConfig) {
     $existingText = [System.IO.File]::ReadAllText($configPath) -replace "`r`n", "`n"
-    $existingNoStamp = $existingText -match '(?m)^[ \t]*CHECK_STAMP=(?:''0''|"0"|0)[ \t]*(?:#.*)?$'
+    $existingNoStamp = $existingText -cmatch '(?m)^[ \t]*CHECK_STAMP=(?:''0''|"0"|0)[ \t]*(?:#.*)?$'
 }
 
-$hooks = if ($Refresh) {
-    @(
+$hooks = @(
+    if ($Refresh) {
         foreach ($shared in @('commit-msg', 'prepare-commit-msg')) {
             if (Test-Path -LiteralPath (Join-Path $target $shared) -PathType Leaf) {
                 $shared
             }
         }
         if ($PrePush) { 'pre-push' }
-    )
-} else {
-    $preparePath = Join-Path $target 'prepare-commit-msg'
-    $skipPrepare = $NoStamp -or ($existingNoStamp -and -not (Test-Path -LiteralPath $preparePath -PathType Leaf))
-    @(
+    } else {
+        $preparePath = Join-Path $target 'prepare-commit-msg'
+        $skipPrepare = $NoStamp -or ($existingNoStamp -and -not (Test-Path -LiteralPath $preparePath -PathType Leaf))
         'commit-msg'
         if (-not $skipPrepare) { 'prepare-commit-msg' }
         if ($PrePush) { 'pre-push' }
-    )
+    }
+)
+
+if ($Refresh -and $hooks.Count -eq 0) {
+    Write-Host "No shared hooks found in $target to refresh."
+    exit 1
 }
+
+$null = New-Item -ItemType Directory -Path $target -Force
 
 $overwrite = $Force -or $Refresh
 foreach ($hook in $hooks) {
@@ -76,7 +80,7 @@ foreach ($hook in $hooks) {
         $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
         $isSame = $sourceHash -eq (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
         if (-not $isSame) {
-            Write-Host "$hook already exists and differs. Re-run with -Force to replace it."
+            Write-Host "$hook already exists and differs. Re-run with -Refresh to update it, or -Force to replace it."
             continue
         }
     }

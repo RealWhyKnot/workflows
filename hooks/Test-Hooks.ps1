@@ -307,6 +307,55 @@ try {
     Assert -Name '-PrePush installs the shared pre-push' -Condition (
         (Test-Path -LiteralPath $copied -PathType Leaf) -and
         [System.IO.File]::ReadAllText($copied) -ceq $shippedPush)
+
+    $null = & $installer -RepoRoot $noPushRoot -ResetConfig *>&1
+    Assert -Name '-ResetConfig removes hook-config and restores prepare-commit-msg' -Condition (
+        -not (Test-Path -LiteralPath (Join-Path $noPushHooks 'hook-config') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $noPushHooks 'prepare-commit-msg') -PathType Leaf) -and
+        ([System.IO.File]::ReadAllText((Join-Path $noPushHooks 'prepare-commit-msg')) -ceq $shippedPrep))
+
+    $emptyRefreshRoot = Join-Path $installRoot 'empty-refresh'
+    $null = New-Item -ItemType Directory -Path $emptyRefreshRoot -Force
+    $null = Invoke-Git @('-C', $emptyRefreshRoot, 'init', '--quiet')
+    $null = & $installer -RepoRoot $emptyRefreshRoot -Refresh *>&1
+    $emptyRefreshExit = $LASTEXITCODE
+    $null = & git -C $emptyRefreshRoot config --get core.hooksPath 2>&1
+    $emptyHooksUnset = $LASTEXITCODE -ne 0
+    Assert -Name '-Refresh without .githooks fails and leaves repo untouched' -Condition (
+        $emptyRefreshExit -ne 0 -and
+        -not (Test-Path -LiteralPath (Join-Path $emptyRefreshRoot '.githooks')) -and
+        $emptyHooksUnset)
+
+    $customOnlyRoot = Join-Path $installRoot 'custom-only-refresh'
+    $null = New-Item -ItemType Directory -Path $customOnlyRoot -Force
+    $null = Invoke-Git @('-C', $customOnlyRoot, 'init', '--quiet')
+    $customOnlyHooks = Join-Path $customOnlyRoot '.githooks'
+    $null = New-Item -ItemType Directory -Path $customOnlyHooks -Force
+    [System.IO.File]::WriteAllText((Join-Path $customOnlyHooks 'pre-push'), $customPush)
+    $null = Invoke-Git @('-C', $customOnlyRoot, 'config', 'core.hooksPath', '.custom-hooks')
+    $null = & $installer -RepoRoot $customOnlyRoot -Refresh *>&1
+    $customRefreshExit = $LASTEXITCODE
+    $customHooksPath = (Invoke-Git @('-C', $customOnlyRoot, 'config', '--get', 'core.hooksPath')).Trim()
+    Assert -Name '-Refresh with only custom pre-push fails and keeps core.hooksPath' -Condition (
+        $customRefreshExit -ne 0 -and
+        $customHooksPath -ceq '.custom-hooks' -and
+        ([System.IO.File]::ReadAllText((Join-Path $customOnlyHooks 'pre-push')) -ceq $customPush))
+
+    $refusedRefresh = $false
+    try {
+        $null = & $installer -RepoRoot $installRoot -Refresh -NoStamp *>&1
+    } catch [System.Management.Automation.RuntimeException] {
+        $refusedRefresh = $true
+    }
+    Assert -Name '-Refresh with -NoStamp is refused' -Condition $refusedRefresh
+
+    $refusedReset = $false
+    try {
+        $null = & $installer -RepoRoot $installRoot -ResetConfig -CheckConventional *>&1
+    } catch [System.Management.Automation.RuntimeException] {
+        $refusedReset = $true
+    }
+    Assert -Name '-ResetConfig with -CheckConventional is refused' -Condition $refusedReset
 } finally {
     Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
