@@ -78,11 +78,45 @@ Assert-Check -Name 'tables merge only when the caller allows it' -Condition (
 $preamble = ''
 try {
     $null = Merge-LocalToml -Text "[sources]`nunknown-git = `"deny`"`n" -Addition "# note`n`nallow-git = []`n`n[bans]`n"
-} catch [System.Management.Automation.RuntimeException] {
+} catch [System.FormatException] {
     $preamble = $_.Exception.Message
 }
 Assert-Check -Name 'keys before any table header are rejected' -Condition (
     $preamble -ceq 'line 3: allow-git comes before any table. Put it under its table header, like [sources].')
+$sectionError = ''
+$badSection = @(
+    '# line 1'
+    '# line 2'
+    '[default]'
+    'locale = "en-us"'
+    '# line 5'
+    "extend-ignore-re = ['abc]"
+) -join "`n"
+try {
+    $null = Merge-LocalToml -Text "[default]`nextend-ignore-re = []`n" -Addition $badSection -Mergeable $listKeys
+} catch [System.FormatException] {
+    $sectionError = $_.Exception.Message
+}
+Assert-Check -Name 'section parse errors report file-relative line numbers' -Condition (
+    $sectionError -ceq "line 6: the string isn't closed on the same line.")
+$quotedDouble = Merge-LocalToml -Text "[default]`nextend-ignore-re = [`n  'a',`n]`n" -Addition (
+    "[default]`n`"extend-ignore-re`" = ['b']") -Mergeable $listKeys
+Assert-Check -Name 'double-quoted mergeable keys merge with bare baseline keys' -Condition (
+    @($quotedDouble.Collisions).Count -eq 0 -and
+    $quotedDouble.Text -ceq "[default]`nextend-ignore-re = [`n  'a',`n  'b',`n]`n")
+$quotedSingle = Merge-LocalToml -Text "[default]`nextend-ignore-re = [`n  'a',`n]`n" -Addition (
+    "[default]`n'extend-ignore-re' = ['b']") -Mergeable $listKeys
+Assert-Check -Name 'single-quoted mergeable keys merge with bare baseline keys' -Condition (
+    @($quotedSingle.Collisions).Count -eq 0 -and
+    $quotedSingle.Text -ceq "[default]`nextend-ignore-re = [`n  'a',`n  'b',`n]`n")
+$quotedCollision = Merge-LocalToml -Text "[default]`nlocale = `"en-us`"`n" -Addition (
+    "[default]`n`"locale`" = `"en-gb`"") -Mergeable $listKeys
+Assert-Check -Name 'quoted non-list keys collide with bare baseline keys' -Condition (
+    @($quotedCollision.Collisions) -contains 'locale in [default]')
+$caseTable = Merge-LocalToml -Text "[default]`nlocale = `"en-us`"`n" -Addition (
+    "[Default]`nkey = `"value`"") -Mergeable $listKeys
+Assert-Check -Name 'table names compare case-sensitively' -Condition (
+    @($caseTable.Repeated).Count -eq 0 -and $caseTable.Text.Contains("[Default]`nkey = `"value`""))
 $merged = Merge-LocalToml -Text "[bans]`n" -Addition "# only a comment`n`n[licenses]`nallow = []`n"
 Assert-Check -Name 'comments before the first table are fine' -Condition (
     $merged.Text -ceq "[bans]`n`n# only a comment`n`n[licenses]`nallow = []`n")

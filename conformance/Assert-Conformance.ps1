@@ -72,7 +72,7 @@ foreach ($hook in @('commit-msg', 'prepare-commit-msg')) {
     if (-not (Test-Path -LiteralPath $local) -or -not (Test-Path -LiteralPath $shared)) { continue }
     if ((Get-Text -Path $local) -ne (Get-Text -Path $shared)) {
         $errors.Add(".githooks/${hook}: differs from the shared copy. " +
-            'Run hooks/Install-Hooks.ps1 -Force from the workflows repo to refresh it.')
+            'Run hooks/Install-Hooks.ps1 -Refresh from the workflows repo to refresh it.')
     }
 }
 

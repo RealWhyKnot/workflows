@@ -57,7 +57,9 @@ uv run --frozen pyright --warnings .github/lint lint/common lint/python/.github/
 uv run --frozen python -I .github/lint/pystyle.py
 npx --no-install tsc --noEmit
 npx --no-install eslint . --max-warnings 0
-npx --no-install prettier --check .
+git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' path; do
+  [[ ! -f ${path} ]] || printf '%s\0' "${path}"
+done | xargs -0 -r npx --no-install prettier --check --ignore-unknown
 timeout 600 dotnet restore Workflows.slnx --locked-mode
 timeout 600 dotnet format Workflows.slnx --verify-no-changes --no-restore
 timeout 600 dotnet build Workflows.slnx -c Release --no-restore

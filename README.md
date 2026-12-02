@@ -697,24 +697,36 @@ skip the downloads until a version changes.
 identical to the `commit-subjects` action's, and a test in this repo fails if they differ.
 
 ```
-pwsh path/to/workflows/hooks/Install-Hooks.ps1 -RepoRoot . -Force
+pwsh path/to/workflows/hooks/Install-Hooks.ps1 -RepoRoot .
 ```
 
-This copies both hooks into `.githooks/`, writes a `hook-config` for any non-default setting, and
-points `core.hooksPath` at the folder. Without `-Force` it won't overwrite a hook you've edited.
+On a fresh repo, this copies `commit-msg` and `prepare-commit-msg` into `.githooks/`, writes a
+`hook-config` for any non-default setting, and points `core.hooksPath` at `.githooks`. To update
+already-installed hooks without touching `hook-config` or a custom `pre-push`, run:
+
+```
+pwsh path/to/workflows/hooks/Install-Hooks.ps1 -RepoRoot . -Refresh
+```
+
+Without `-Force` or `-Refresh`, `Install-Hooks.ps1` leaves edited hooks alone. With `-Force` and no
+config flags, it preserves an existing `hook-config` and skips creating `prepare-commit-msg` when
+`hook-config` sets `CHECK_STAMP=0`.
 
 Pass the same settings you gave `commit-msg-check.yml`.
 
-| flag                    | effect                                                                    |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `-StampPattern`         | Narrow what counts as a build stamp                                       |
-| `-NoStamp`              | No stamping, and `prepare-commit-msg` isn't installed                     |
-| `-CheckConventional`    | Also require conventional subjects                                        |
-| `-ConventionalPattern`  | Regex for a conventional subject, if not the default                      |
-| `-ForbiddenBodyPattern` | Reject a message matching this                                            |
-| `-VersionFile`          | File holding the build stamp. Default: `version.txt`.                     |
-| `-VersionInGitDir`      | Keep that file inside `.git` so stamping doesn't leave the worktree dirty |
-| `-PrePush`              | Also install the shared `pre-push` described below                        |
+| flag                    | effect                                                                              |
+| ----------------------- | ----------------------------------------------------------------------------------- |
+| `-StampPattern`         | Narrow what counts as a build stamp                                                 |
+| `-NoStamp`              | Turn off build stamps and skip installing `prepare-commit-msg`                      |
+| `-CheckConventional`    | Also require conventional subjects                                                  |
+| `-ConventionalPattern`  | Regex for a conventional subject, if not the default                                |
+| `-ForbiddenBodyPattern` | Reject a message matching this                                                      |
+| `-VersionFile`          | File holding the build stamp. Default: `version.txt`.                               |
+| `-VersionInGitDir`      | Keep that file inside `.git` so stamping doesn't leave the worktree dirty           |
+| `-PrePush`              | Also install the shared `pre-push` described below                                  |
+| `-Refresh`              | Update only shared hooks already in `.githooks/`; keep `hook-config` and `pre-push` |
+| `-ResetConfig`          | Remove an existing `.githooks/hook-config` so the defaults apply                    |
+| `-Force`                | Overwrite hooks that differ from the shared copies                                  |
 
 Merge, revert, `fixup!` and `squash!` subjects skip the conventional and body checks.
 
@@ -779,12 +791,11 @@ secret-detection rules; only vendored paths are allowed through.
 
 Two configs take repo additions: `typos.local.toml` next to `typos.toml` for names or patterns the
 spell check should accept, and `deny.local.toml` next to `deny.toml` for a licence exception. Run
-Install-Lint with `-Force` after adding or changing one and it merges the file into the installed
-config. In general, `.local.toml` files can only add tables the shared config doesn't already
-define, like `[default.extend-words]` or `[[licenses.exceptions]]`; Install-Lint stops on a repeated
-table. Some shared tables take additions too. Lists in them get your entries appended (with
-duplicates skipped), new keys are added, and repeating any other key the shared table already sets
-fails.
+Install-Lint with `-Force` after adding or changing one to merge it into the installed config. You
+can add tables the shared config doesn't define, like `[default.extend-words]` or
+`[[licenses.exceptions]]`; Install-Lint stops if you repeat another shared table. The shared tables
+below also take additions: Install-Lint appends new entries to their lists (skipping duplicates),
+adds new keys, and fails if you repeat a key the shared table already sets.
 
 | file               | table          | lists you can extend     |
 | ------------------ | -------------- | ------------------------ |

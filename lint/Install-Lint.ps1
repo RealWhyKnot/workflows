@@ -225,14 +225,14 @@ foreach ($key in $plan.Keys) {
         $extraKey = $key -replace '\.toml$', '.local.toml'
         $extra = Join-Path $root $extraKey
         if (Test-Path -LiteralPath $extra -PathType Leaf) {
-            if ((Split-Path -Leaf $key) -notin $extendable) {
+            if ((Split-Path -Leaf $key) -cnotin $extendable) {
                 Write-Host "${names}: $extraKey isn't allowed. Only $($extendable -join ' and ') take local additions."
                 $hasPendingChanges = $true
                 continue
             }
             $addition = ([IO.File]::ReadAllText($extra) -replace "`r`n", "`n").TrimEnd()
             $mergeable = @{}
-            if ((Split-Path -Leaf $key) -eq 'typos.toml') {
+            if ((Split-Path -Leaf $key) -ceq 'typos.toml') {
                 $mergeable['[default]'] = @('extend-ignore-re')
             } else {
                 $mergeable['[sources]'] = @('allow-git', 'allow-org')
@@ -241,7 +241,7 @@ foreach ($key in $plan.Keys) {
             }
             try {
                 $merged = Merge-LocalToml -Text $text -Addition $addition -Mergeable $mergeable
-            } catch [System.Management.Automation.RuntimeException] {
+            } catch [System.FormatException] {
                 Write-Host "${names}: can't read $extraKey, $($_.Exception.Message)"
                 $hasPendingChanges = $true
                 continue

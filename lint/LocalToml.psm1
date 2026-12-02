@@ -6,9 +6,10 @@ function Get-LineNumber {
     [OutputType([int])]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string] $Text,
-        [Parameter(Mandatory)][int] $Index
+        [Parameter(Mandatory)][int] $Index,
+        [int] $LineOffset = 0
     )
-    @($Text.Substring(0, [Math]::Min($Index, $Text.Length)).Split("`n")).Count
+    @($Text.Substring(0, [Math]::Min($Index, $Text.Length)).Split("`n")).Count + $LineOffset
 }
 
 function Get-LineEnd {
@@ -30,7 +31,8 @@ function Get-TomlStringEnd {
     [OutputType([int])]
     param(
         [Parameter(Mandatory)][string] $Text,
-        [Parameter(Mandatory)][int] $Start
+        [Parameter(Mandatory)][int] $Start,
+        [int] $LineOffset = 0
     )
     $quote = $Text[$Start]
     $isBasic = $quote -ceq '"'
@@ -53,7 +55,8 @@ function Get-TomlStringEnd {
             }
             $index++
         }
-        throw "line $(Get-LineNumber -Text $Text -Index $Start): the multi-line string is never closed."
+        $line = Get-LineNumber -Text $Text -Index $Start -LineOffset $LineOffset
+        throw [System.FormatException]::new("line ${line}: the multi-line string is never closed.")
     }
     $index = $Start + 1
     while ($index -lt $Text.Length -and $Text[$index] -cne "`n") {
@@ -66,14 +69,54 @@ function Get-TomlStringEnd {
         }
         $index++
     }
-    throw "line $(Get-LineNumber -Text $Text -Index $Start): the string isn't closed on the same line."
+    $line = Get-LineNumber -Text $Text -Index $Start -LineOffset $LineOffset
+    throw [System.FormatException]::new("line ${line}: the string isn't closed on the same line.")
+}
+
+function ConvertFrom-TomlKey {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string] $Key
+    )
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $index = 0
+    while ($index -lt $Key.Length) {
+        while ($index -lt $Key.Length -and $Key[$index] -cin ' ', "`t") {
+            $index++
+        }
+        if ($index -ge $Key.Length) {
+            break
+        }
+        if ($Key[$index] -cin "'", '"') {
+            $end = Get-TomlStringEnd -Text $Key -Start $index
+            $parts.Add((ConvertFrom-TomlString -Token $Key.Substring($index, $end - $index)))
+            $index = $end
+            while ($index -lt $Key.Length -and $Key[$index] -cin ' ', "`t") {
+                $index++
+            }
+            if ($index -lt $Key.Length -and $Key[$index] -ceq '.') {
+                $index++
+            }
+        } else {
+            $dot = $Key.IndexOf('.', $index)
+            if ($dot -lt 0) {
+                $parts.Add($Key.Substring($index).Trim())
+                break
+            }
+            $parts.Add($Key.Substring($index, $dot - $index).Trim())
+            $index = $dot + 1
+        }
+    }
+    $parts -join '.'
 }
 
 function Read-TomlEntry {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory)][AllowEmptyString()][string] $Text
+        [Parameter(Mandatory)][AllowEmptyString()][string] $Text,
+        [int] $LineOffset = 0
     )
     $index = 0
     while ($index -lt $Text.Length) {
@@ -89,15 +132,17 @@ function Read-TomlEntry {
         $keyStart = $index
         while ($index -lt $Text.Length -and $Text[$index] -cne '=' -and $Text[$index] -cne "`n") {
             if ($Text[$index] -cin "'", '"') {
-                $index = Get-TomlStringEnd -Text $Text -Start $index
+                $index = Get-TomlStringEnd -Text $Text -Start $index -LineOffset $LineOffset
             } else {
                 $index++
             }
         }
         if ($index -ge $Text.Length -or $Text[$index] -ceq "`n") {
-            throw "line $(Get-LineNumber -Text $Text -Index $keyStart): expected key = value."
+            $line = Get-LineNumber -Text $Text -Index $keyStart -LineOffset $LineOffset
+            throw [System.FormatException]::new("line ${line}: expected key = value.")
         }
-        $key = $Text.Substring($keyStart, $index - $keyStart).Trim()
+        $rawKey = $Text.Substring($keyStart, $index - $keyStart).Trim()
+        $key = ConvertFrom-TomlKey -Key $rawKey
         $index++
         while ($index -lt $Text.Length -and $Text[$index] -cin ' ', "`t") {
             $index++
@@ -108,7 +153,7 @@ function Read-TomlEntry {
         while ($index -lt $Text.Length) {
             $char = $Text[$index]
             if ($char -cin "'", '"') {
-                $index = Get-TomlStringEnd -Text $Text -Start $index
+                $index = Get-TomlStringEnd -Text $Text -Start $index -LineOffset $LineOffset
                 $valueEnd = $index
                 continue
             }
@@ -130,13 +175,16 @@ function Read-TomlEntry {
             }
         }
         if ($depth -ne 0) {
-            throw "line $(Get-LineNumber -Text $Text -Index $valueStart): the value of $key is never closed."
+            $line = Get-LineNumber -Text $Text -Index $valueStart -LineOffset $LineOffset
+            throw [System.FormatException]::new("line ${line}: the value of $key is never closed.")
         }
         if ($valueEnd -eq $valueStart) {
-            throw "line $(Get-LineNumber -Text $Text -Index $keyStart): $key has no value."
+            $line = Get-LineNumber -Text $Text -Index $keyStart -LineOffset $LineOffset
+            throw [System.FormatException]::new("line ${line}: $key has no value.")
         }
         [pscustomobject]@{
             Key        = $key
+            RawKey     = $rawKey
             Value      = $Text.Substring($valueStart, $valueEnd - $valueStart)
             ValueStart = $valueStart
             ValueEnd   = $valueEnd
@@ -149,10 +197,11 @@ function Read-TomlStringArray {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][string] $Key,
-        [Parameter(Mandatory)][string] $Value
+        [Parameter(Mandatory)][string] $Value,
+        [int] $LineOffset = 0
     )
     if (-not $Value.StartsWith('[')) {
-        throw "$Key has to be an array of strings."
+        throw [System.FormatException]::new("$Key has to be an array of strings.")
     }
     $index = 1
     while ($index -lt $Value.Length) {
@@ -161,7 +210,7 @@ function Read-TomlStringArray {
             return
         }
         if ($char -cin "'", '"') {
-            $end = Get-TomlStringEnd -Text $Value -Start $index
+            $end = Get-TomlStringEnd -Text $Value -Start $index -LineOffset $LineOffset
             $Value.Substring($index, $end - $index)
             $index = $end
         } elseif ($char -ceq '#') {
@@ -169,10 +218,10 @@ function Read-TomlStringArray {
         } elseif ($char -cin ' ', "`t", "`r", "`n", ',') {
             $index++
         } else {
-            throw "$Key has to be an array of strings."
+            throw [System.FormatException]::new("$Key has to be an array of strings.")
         }
     }
-    throw "$Key has to be an array of strings."
+    throw [System.FormatException]::new("$Key has to be an array of strings.")
 }
 
 function ConvertFrom-TomlString {
@@ -231,22 +280,26 @@ function Merge-TomlTable {
         [Parameter(Mandatory)][string] $Text,
         [Parameter(Mandatory)][pscustomobject] $Section,
         [Parameter(Mandatory)][AllowEmptyString()][string] $Body,
-        [string[]] $ListKey = @()
+        [string[]] $ListKey = @(),
+        [int] $AdditionLineOffset = 0
     )
     $baseBody = $Text.Substring($Section.BodyStart, $Section.End - $Section.BodyStart)
-    $baseEntries = @(Read-TomlEntry -Text $baseBody)
+    $baseLineOffset = (Get-LineNumber -Text $Text -Index $Section.BodyStart) - 1
+    $baseEntries = @(Read-TomlEntry -Text $baseBody -LineOffset $baseLineOffset)
     $collisions = [System.Collections.Generic.List[string]]::new()
     $added = [System.Collections.Generic.List[string]]::new()
     $extraItems = @{}
-    foreach ($entry in @(Read-TomlEntry -Text $Body)) {
+    foreach ($entry in @(Read-TomlEntry -Text $Body -LineOffset $AdditionLineOffset)) {
         $existing = @($baseEntries | Where-Object { $_.Key -ceq $entry.Key })
         if ($existing.Count -eq 0) {
-            $added.Add("$($entry.Key) = $($entry.Value)")
+            $added.Add("$($entry.RawKey) = $($entry.Value)")
         } elseif ($entry.Key -cin $ListKey) {
             if (-not $extraItems.ContainsKey($entry.Key)) {
                 $extraItems[$entry.Key] = [System.Collections.Generic.List[string]]::new()
             }
-            $extraItems[$entry.Key].AddRange([string[]]@(Read-TomlStringArray -Key $entry.Key -Value $entry.Value))
+            $entryOffset = $AdditionLineOffset + (Get-LineNumber -Text $Body -Index $entry.ValueStart) - 1
+            $parsed = @(Read-TomlStringArray -Key $entry.Key -Value $entry.Value -LineOffset $entryOffset)
+            $extraItems[$entry.Key].AddRange([string[]]$parsed)
         } else {
             $collisions.Add("$($entry.Key) in $($Section.Name)")
         }
@@ -256,7 +309,8 @@ function Merge-TomlTable {
         if (-not $extraItems.ContainsKey($entry.Key)) {
             continue
         }
-        $items = @(Read-TomlStringArray -Key $entry.Key -Value $entry.Value)
+        $baseEntryOffset = $baseLineOffset + (Get-LineNumber -Text $baseBody -Index $entry.ValueStart) - 1
+        $items = @(Read-TomlStringArray -Key $entry.Key -Value $entry.Value -LineOffset $baseEntryOffset)
         $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($item in $items) {
             $null = $seen.Add((ConvertFrom-TomlString -Token $item))
@@ -305,10 +359,10 @@ function Merge-LocalToml {
             if ($loose.Count -gt 0) {
                 $line = Get-LineNumber -Text $Addition -Index $loose[0].ValueStart
                 $hint = 'Put it under its table header, like [sources].'
-                throw "line ${line}: $($loose[0].Key) comes before any table. $hint"
+                throw [System.FormatException]::new("line ${line}: $($loose[0].Key) comes before any table. $hint")
             }
         }
-        if (-not $section.Name -or $section.Name -notin $tables) {
+        if (-not $section.Name -or $section.Name -cnotin $tables) {
             $null = $kept.Append($Addition.Substring($section.Start, $section.End - $section.Start))
             continue
         }
@@ -327,7 +381,15 @@ function Merge-LocalToml {
         }
         $target = @(Get-TomlSection -Text $Text | Where-Object { $_.Name -ceq $section.Name })[0]
         $body = $Addition.Substring($section.BodyStart, $section.End - $section.BodyStart)
-        $merged = Merge-TomlTable -Text $Text -Section $target -Body $body -ListKey @($Mergeable[$mergeName[0]])
+        $additionOffset = (Get-LineNumber -Text $Addition -Index $section.BodyStart) - 1
+        $tableParams = @{
+            Text               = $Text
+            Section            = $target
+            Body               = $body
+            ListKey            = @($Mergeable[$mergeName[0]])
+            AdditionLineOffset = $additionOffset
+        }
+        $merged = Merge-TomlTable @tableParams
         $Text = $merged.Text
         foreach ($collision in $merged.Collisions) {
             $collisions.Add($collision)

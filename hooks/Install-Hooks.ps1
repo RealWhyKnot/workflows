@@ -10,26 +10,69 @@ param(
     [string] $VersionFile = '',
     [switch] $VersionInGitDir,
     [switch] $PrePush,
+    [switch] $Refresh,
+    [switch] $ResetConfig,
     [switch] $Force
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+$configParams = @(
+    'StampPattern', 'NoStamp', 'CheckConventional', 'ConventionalPattern',
+    'ForbiddenBodyPattern', 'VersionFile', 'VersionInGitDir'
+)
+$hasConfigFlag = $false
+foreach ($paramName in $configParams) {
+    if ($PSBoundParameters.ContainsKey($paramName)) {
+        $hasConfigFlag = $true
+        break
+    }
+}
+
+if ($Refresh -and ($hasConfigFlag -or $ResetConfig)) {
+    throw 'Do not combine -Refresh with hook-config options or -ResetConfig.'
+}
+if ($ResetConfig -and $hasConfigFlag) {
+    throw 'Do not combine -ResetConfig with hook-config options.'
+}
+
 $root = (Resolve-Path -LiteralPath $RepoRoot).Path
 $target = Join-Path $root '.githooks'
 $null = New-Item -ItemType Directory -Path $target -Force
+$configPath = Join-Path $target 'hook-config'
+$hasExistingConfig = Test-Path -LiteralPath $configPath -PathType Leaf
 
-$hooks = @(
-    'commit-msg'
-    if (-not $NoStamp) { 'prepare-commit-msg' }
-    if ($PrePush) { 'pre-push' }
-)
+$existingNoStamp = $false
+if ($hasExistingConfig -and -not $hasConfigFlag -and -not $ResetConfig) {
+    $existingText = [System.IO.File]::ReadAllText($configPath) -replace "`r`n", "`n"
+    $existingNoStamp = $existingText -match '(?m)^[ \t]*CHECK_STAMP=(?:''0''|"0"|0)[ \t]*(?:#.*)?$'
+}
 
+$hooks = if ($Refresh) {
+    @(
+        foreach ($shared in @('commit-msg', 'prepare-commit-msg')) {
+            if (Test-Path -LiteralPath (Join-Path $target $shared) -PathType Leaf) {
+                $shared
+            }
+        }
+        if ($PrePush) { 'pre-push' }
+    )
+} else {
+    $preparePath = Join-Path $target 'prepare-commit-msg'
+    $skipPrepare = $NoStamp -or ($existingNoStamp -and -not (Test-Path -LiteralPath $preparePath -PathType Leaf))
+    @(
+        'commit-msg'
+        if (-not $skipPrepare) { 'prepare-commit-msg' }
+        if ($PrePush) { 'pre-push' }
+    )
+}
+
+$overwrite = $Force -or $Refresh
 foreach ($hook in $hooks) {
     $source = Join-Path $PSScriptRoot $hook
     $destination = Join-Path $target $hook
-    if ((Test-Path -LiteralPath $destination) -and -not $Force) {
+    if ((Test-Path -LiteralPath $destination -PathType Leaf) -and -not $overwrite) {
         $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
         $isSame = $sourceHash -eq (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
         if (-not $isSame) {
@@ -46,24 +89,25 @@ foreach ($hook in $hooks) {
     Write-Host "Installed $hook"
 }
 
-$lines = @(
-    if ($NoStamp) { 'CHECK_STAMP=0' }
-    if ($StampPattern) { "STAMP_PATTERN='$StampPattern'" }
-    if ($CheckConventional) { 'CHECK_CONVENTIONAL=1' }
-    if ($ConventionalPattern) { "CONVENTIONAL_PATTERN='$ConventionalPattern'" }
-    if ($ForbiddenBodyPattern) { "FORBIDDEN_BODY_PATTERN='$ForbiddenBodyPattern'" }
-    if ($VersionFile) { "VERSION_FILE='$VersionFile'" }
-    if ($VersionInGitDir) { 'VERSION_IN_GITDIR=1' }
-)
+if (-not $Refresh) {
+    $lines = @(
+        if ($NoStamp) { 'CHECK_STAMP=0' }
+        if ($StampPattern) { "STAMP_PATTERN='$StampPattern'" }
+        if ($CheckConventional) { 'CHECK_CONVENTIONAL=1' }
+        if ($ConventionalPattern) { "CONVENTIONAL_PATTERN='$ConventionalPattern'" }
+        if ($ForbiddenBodyPattern) { "FORBIDDEN_BODY_PATTERN='$ForbiddenBodyPattern'" }
+        if ($VersionFile) { "VERSION_FILE='$VersionFile'" }
+        if ($VersionInGitDir) { 'VERSION_IN_GITDIR=1' }
+    )
 
-$configPath = Join-Path $target 'hook-config'
-if ($lines) {
-    $body = ($lines -join "`n") + "`n"
-    [System.IO.File]::WriteAllText($configPath, $body, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host "Wrote hook-config with $($lines.Count) setting(s)"
-} elseif (Test-Path -LiteralPath $configPath) {
-    Remove-Item -LiteralPath $configPath -Force
-    Write-Host 'Removed hook-config; the defaults apply'
+    if ($lines) {
+        $body = ($lines -join "`n") + "`n"
+        [System.IO.File]::WriteAllText($configPath, $body, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "Wrote hook-config with $($lines.Count) setting(s)"
+    } elseif ($hasExistingConfig -and ($ResetConfig -or $hasConfigFlag)) {
+        Remove-Item -LiteralPath $configPath -Force
+        Write-Host 'Removed hook-config; the defaults apply'
+    }
 }
 
 & git -C $root config core.hooksPath .githooks

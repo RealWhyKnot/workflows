@@ -239,15 +239,74 @@ try {
     $null = New-Item -ItemType Directory -Path $installRoot -Force
     $null = Invoke-Git @('-C', $installRoot, 'init', '--quiet')
     $installer = Join-Path $script:hooksDir 'Install-Hooks.ps1'
-    $null = & $installer -RepoRoot $installRoot -NoStamp *>&1
     $installed = Join-Path $installRoot '.githooks'
+    $shippedCommit = [System.IO.File]::ReadAllText((Join-Path $script:hooksDir 'commit-msg')) -replace "`r`n", "`n"
+    $shippedPrep = (
+        [System.IO.File]::ReadAllText((Join-Path $script:hooksDir 'prepare-commit-msg')) -replace "`r`n", "`n"
+    )
+    $shippedPush = [System.IO.File]::ReadAllText((Join-Path $script:hooksDir 'pre-push')) -replace "`r`n", "`n"
+
+    $null = & $installer -RepoRoot $installRoot *>&1
+    $hooksPath = (Invoke-Git @('-C', $installRoot, 'config', '--get', 'core.hooksPath')).Trim()
+    Assert -Name 'fresh install copies commit-msg and prepare-commit-msg and sets core.hooksPath' -Condition (
+        (Test-Path -LiteralPath (Join-Path $installed 'commit-msg') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $installed 'prepare-commit-msg') -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $installed 'pre-push') -PathType Leaf) -and
+        $hooksPath -ceq '.githooks')
+
+    $null = & $installer -RepoRoot $installRoot -NoStamp -CheckConventional *>&1
+    $configFile = Join-Path $installed 'hook-config'
+    Assert -Name 'explicit config flags write hook-config' -Condition (
+        (Test-Path -LiteralPath $configFile -PathType Leaf) -and
+        ([System.IO.File]::ReadAllText($configFile) -ceq "CHECK_STAMP=0`nCHECK_CONVENTIONAL=1`n"))
+
+    Remove-Item -LiteralPath (Join-Path $installed 'prepare-commit-msg') -Force
+    [System.IO.File]::WriteAllText((Join-Path $installed 'commit-msg'), "#!/usr/bin/env bash`necho stale`n")
+    $null = & $installer -RepoRoot $installRoot -Force *>&1
+    Assert -Name '-Force without config flags preserves hook-config and refreshes commit-msg' -Condition (
+        ([System.IO.File]::ReadAllText($configFile) -ceq "CHECK_STAMP=0`nCHECK_CONVENTIONAL=1`n") -and
+        ([System.IO.File]::ReadAllText((Join-Path $installed 'commit-msg')) -ceq $shippedCommit) -and
+        -not (Test-Path -LiteralPath (Join-Path $installed 'prepare-commit-msg') -PathType Leaf))
+
+    $customPush = "#!/usr/bin/env bash`necho custom`n"
+    [System.IO.File]::WriteAllText((Join-Path $installed 'pre-push'), $customPush)
+    [System.IO.File]::WriteAllText((Join-Path $installed 'commit-msg'), "#!/usr/bin/env bash`necho old`n")
+    $null = Invoke-Git @('-C', $installRoot, 'config', '--unset', 'core.hooksPath')
+    $null = & $installer -RepoRoot $installRoot -Refresh *>&1
+    $hooksPath = (Invoke-Git @('-C', $installRoot, 'config', '--get', 'core.hooksPath')).Trim()
+    Assert -Name '-Refresh updates present hooks, keeps hook-config and custom pre-push' -Condition (
+        ([System.IO.File]::ReadAllText((Join-Path $installed 'commit-msg')) -ceq $shippedCommit) -and
+        -not (Test-Path -LiteralPath (Join-Path $installed 'prepare-commit-msg') -PathType Leaf) -and
+        ([System.IO.File]::ReadAllText((Join-Path $installed 'pre-push')) -ceq $customPush) -and
+        ([System.IO.File]::ReadAllText($configFile) -ceq "CHECK_STAMP=0`nCHECK_CONVENTIONAL=1`n") -and
+        $hooksPath -ceq '.githooks')
+
+    [System.IO.File]::WriteAllText((Join-Path $installed 'prepare-commit-msg'), "#!/usr/bin/env bash`necho old prep`n")
+    $null = & $installer -RepoRoot $installRoot -Refresh *>&1
+    Assert -Name '-Refresh updates prepare-commit-msg when already present' -Condition (
+        [System.IO.File]::ReadAllText((Join-Path $installed 'prepare-commit-msg')) -ceq $shippedPrep)
+
+    $null = & $installer -RepoRoot $installRoot -ForbiddenBodyPattern '#[0-9]+' *>&1
+    Assert -Name 'explicit config flags update existing hook-config' -Condition (
+        [System.IO.File]::ReadAllText($configFile) -ceq "FORBIDDEN_BODY_PATTERN='#[0-9]+'`n")
+
+    $null = & $installer -RepoRoot $installRoot -Refresh -PrePush *>&1
+    Assert -Name '-Refresh with -PrePush replaces pre-push and keeps hook-config' -Condition (
+        ([System.IO.File]::ReadAllText((Join-Path $installed 'pre-push')) -ceq $shippedPush) -and
+        ([System.IO.File]::ReadAllText($configFile) -ceq "FORBIDDEN_BODY_PATTERN='#[0-9]+'`n"))
+
+    $noPushRoot = Join-Path $installRoot 'no-push'
+    $null = New-Item -ItemType Directory -Path $noPushRoot -Force
+    $null = Invoke-Git @('-C', $noPushRoot, 'init', '--quiet')
+    $null = & $installer -RepoRoot $noPushRoot -NoStamp *>&1
+    $noPushHooks = Join-Path $noPushRoot '.githooks'
     Assert -Name 'pre-push is left out by default' -Condition (
-        -not (Test-Path -LiteralPath (Join-Path $installed 'pre-push')))
-    $null = & $installer -RepoRoot $installRoot -NoStamp -PrePush *>&1
-    $copied = Join-Path $installed 'pre-push'
-    $shipped = [System.IO.File]::ReadAllText((Join-Path $script:hooksDir 'pre-push')) -replace "`r`n", "`n"
+        -not (Test-Path -LiteralPath (Join-Path $noPushHooks 'pre-push') -PathType Leaf))
+    $null = & $installer -RepoRoot $noPushRoot -NoStamp -PrePush *>&1
+    $copied = Join-Path $noPushHooks 'pre-push'
     Assert -Name '-PrePush installs the shared pre-push' -Condition (
-        (Test-Path -LiteralPath $copied) -and [System.IO.File]::ReadAllText($copied) -ceq $shipped)
+        (Test-Path -LiteralPath $copied -PathType Leaf) -and
+        [System.IO.File]::ReadAllText($copied) -ceq $shippedPush)
 } finally {
     Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
