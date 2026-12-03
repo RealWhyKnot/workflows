@@ -97,6 +97,55 @@ class RustNameTests(RepoCase):
             ]
         )
 
+    def test_qualified_trait_path_does_not_duplicate_type_parameter_and_hrtb_still_flags(self) -> None:
+        self.write(
+            "src/lib.rs",
+            lines(
+                "pub trait Other {",
+                "    type Assoc;",
+                "}",
+                "pub trait Trait {}",
+                "impl<T> Trait for <T as Other>::Assoc where T: Other {}",
+                "pub fn accept<Func>(func: Func) where Func: for<'a> Fn(&'a str) {",
+                '    func("text");',
+                "}",
+            ),
+        )
+        self.assert_findings(
+            [
+                f"src/lib.rs:5: single-letter type parameter T; {SPELL}",
+                f"src/lib.rs:6: single-letter lifetime 'a; {SPELL}",
+            ]
+        )
+
+    def test_single_letter_let_bindings_in_macro_rules_are_found(self) -> None:
+        self.write(
+            "src/lib.rs",
+            lines(
+                "macro_rules! expand {",
+                "    ($x:expr) => {",
+                "        let x = 1;",
+                "        let mut y: i32 = 2;",
+                "        let _ = 1;",
+                "        let $x = 1;",
+                "        let value = 1;",
+                '        let text = "let z = 1;";',
+                "    };",
+                "}",
+                "pub fn outside() {",
+                "    let x = 1;",
+                "    drop(x);",
+                "}",
+            ),
+        )
+        self.assert_findings(
+            [
+                f"src/lib.rs:2: single-letter macro metavariable $x; {SPELL}",
+                f"src/lib.rs:3: single-letter binding x; {SPELL}",
+                f"src/lib.rs:4: single-letter binding y; {SPELL}",
+            ]
+        )
+
     def test_spelled_macro_names_pass(self) -> None:
         self.write(
             "src/lib.rs",
