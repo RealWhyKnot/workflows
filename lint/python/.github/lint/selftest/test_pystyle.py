@@ -380,5 +380,158 @@ class LayoutTest(unittest.TestCase):
         )
 
 
+class NameTest(unittest.TestCase):
+    def test_single_letter_bindings_fail(self) -> None:
+        text = """
+        def f(a: int, /, b: int, *c: int, d: int = 1, **e: int) -> int:
+            x = a + b + d
+            _x = len(c) + len(e)
+            y: int = 2
+            y += 1
+            for item in [1, 2]:
+                _ = item
+            for k in [1, 2]:
+                _ = k
+            values = [v for v in [1, 2]]
+            mapper = lambda z: z + 1
+            if (w := len(values)):
+                _ = w
+            return x + _x + y + mapper(1)
+        """
+        self.assertEqual(
+            run_one(text),
+            [
+                "tool.py:2 GEN-8",
+                "tool.py:2 GEN-8",
+                "tool.py:2 GEN-8",
+                "tool.py:2 GEN-8",
+                "tool.py:2 GEN-8",
+                "tool.py:2 GEN-8",
+                "tool.py:3 GEN-8",
+                "tool.py:4 GEN-8",
+                "tool.py:5 GEN-8",
+                "tool.py:6 GEN-8",
+                "tool.py:9 GEN-8",
+                "tool.py:11 GEN-8",
+                "tool.py:12 GEN-8",
+                "tool.py:13 GEN-8",
+            ],
+        )
+
+    def test_single_letter_classes_imports_exceptions_and_matches_fail(self) -> None:
+        text = """
+        import json as j
+        import m
+        from os import path as p
+        from pkg import q
+
+        class C:
+            def m(self, items: list[object], target: object) -> int:
+                try:
+                    with open("missing.txt", encoding="utf-8") as handle:
+                        _ = handle
+                    with open("other.txt", encoding="utf-8") as h:
+                        _ = h
+                except OSError as e:
+                    _ = e
+                match target:
+                    case [first, *r]:
+                        _ = first
+                        _ = r
+                    case {"key": v, **u}:
+                        _ = v
+                        _ = u
+                    case _ as t:
+                        _ = t
+                return len(items)
+        """
+        self.assertEqual(
+            run_one(text),
+            [
+                "tool.py:2 GEN-8",
+                "tool.py:3 GEN-8",
+                "tool.py:4 GEN-8",
+                "tool.py:5 GEN-8",
+                "tool.py:7 GEN-8",
+                "tool.py:8 GEN-8",
+                "tool.py:12 GEN-8",
+                "tool.py:14 GEN-8",
+                "tool.py:17 GEN-8",
+                "tool.py:20 GEN-8",
+                "tool.py:20 GEN-8",
+                "tool.py:23 GEN-8",
+            ],
+        )
+
+    @unittest.skipIf(sys.version_info < (3, 12), "PEP 695 type parameters require Python 3.12+")
+    def test_single_letter_type_parameters_fail(self) -> None:
+        text = """
+        def identity[T](value: T) -> T:
+            return value
+
+        class Box[U]:
+            pass
+        """
+        self.assertEqual(run_one(text), ["tool.py:2 GEN-8", "tool.py:5 GEN-8"])
+
+    def test_allowed_names_discards_attributes_and_keys_pass(self) -> None:
+        text = """
+        import os.path
+        import x as external_module
+        from mod import *
+
+        class Point:
+            def __init__(self, _: int, x_coord: int) -> None:
+                self.x = x_coord
+                self.y = 2
+
+        def process(items: list[tuple[int, int]], mapping: dict[str, int]) -> int:
+            _, second = items[0]
+            __ = second
+            for _ in items:
+                pass
+            mapping["x"] = 1
+            label = "x"
+            point = Point(0, second)
+            total = point.x + point.y + len(label) + len(os.path.sep)
+            return total + external_module.value(x=1, y=2)
+        """
+        self.assertEqual(run_one(text), [])
+
+    def test_single_letter_message_and_deduplication(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "tool.py"
+            path.write_text("def main() -> int:\n    x = 1\n    return x\n", encoding="utf-8")
+            findings = pystyle.check_paths([path], [], root)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].rule, "GEN-8")
+            self.assertEqual(findings[0].line, 2)
+            self.assertEqual(findings[0].column, 5)
+            self.assertEqual(findings[0].message, "single-letter name 'x'; spell the name out")
+
+
+class IsolatedModeTest(unittest.TestCase):
+    def test_isolated_mode_imports_sibling_pynames(self) -> None:
+        pystyle_path = Path(pystyle.__file__).resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "bad.py").write_text("def main() -> int:\n    x = 1\n    return x\n", encoding="utf-8")
+            git = ["git", "-C", folder]
+            subprocess.run([*git, "init", "-q"], check=True, timeout=30, creationflags=NO_WINDOW)
+            subprocess.run([*git, "add", "bad.py"], check=True, timeout=30, creationflags=NO_WINDOW)
+            result = subprocess.run(
+                [sys.executable, "-I", str(pystyle_path), folder],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=30,
+                creationflags=NO_WINDOW,
+            )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("bad.py:2:5: GEN-8", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

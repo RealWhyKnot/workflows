@@ -8,15 +8,32 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from types import TracebackType
 
+
+class Pynames(Protocol):
+    def check_module_names(self, sources: list[Path], root: Path) -> list[tuple[Path, str]]: ...
+    def check_single_letter_names(self, tree: ast.AST) -> list[tuple[int, int, str]]: ...
+    def is_package(self, directory: Path) -> bool: ...
+
+
+def load_pynames() -> Pynames:
+    lint_dir = str(Path(__file__).resolve().parent)
+    if lint_dir not in sys.path:
+        sys.path.insert(0, lint_dir)
+    import pynames
+
+    return pynames
+
+
+PYNAMES = load_pynames()
+
 VENDORED_FILE = "vendored-paths.txt"
 VENDORED_PLACES = (".", "../../../common/.github/lint")
 LOCAL_FILE = ".github/lint/vendored-paths.local.txt"
-MODULE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 BUILD_SYSTEM = re.compile(r"^\[build-system\]", re.MULTILINE)
 BROAD_EXCEPTIONS = frozenset({"Exception", "BaseException", "builtins.Exception", "builtins.BaseException"})
 TEXT_FLAGS = ("text", "universal_newlines")
@@ -420,6 +437,8 @@ def check_file(path: Path, root: Path) -> FileCheck:
     has_aioble = any(name.startswith("aioble") for name in aliases.values())
     check = FileCheck(path=path, aliases=aliases, is_firmware="firmware" in parts, has_aioble=has_aioble)
     visit(check, tree, Scope())
+    for line, column, message in PYNAMES.check_single_letter_names(tree):
+        check.add_at(line, column, "GEN-8", message)
     acts_on_import = check.is_firmware or "yt_dlp_plugins" in parts[:-1] or path.name == "__main__.py"
     if not acts_on_import:
         for statement in tree.body:
@@ -485,35 +504,17 @@ def walk(root: Path) -> Listing:
     return Listing(sources, projects)
 
 
-def is_package(directory: Path) -> bool:
-    return (directory / "__init__.py").is_file()
-
-
 def top_package(path: Path, root: Path) -> Path | None:
     found: Path | None = None
     directory = path.parent
-    while directory not in {root, directory.parent} and is_package(directory):
+    while directory not in {root, directory.parent} and PYNAMES.is_package(directory):
         found = directory
         directory = directory.parent
     return found
 
 
 def check_names(sources: list[Path], root: Path) -> list[Finding]:
-    findings: list[Finding] = []
-    packages: set[Path] = set()
-    for path in sources:
-        if not MODULE_NAME.fullmatch(path.stem):
-            findings.append(Finding(path, 1, 1, "PY-27", f"module name {path.stem!r} is lowercase with underscores"))
-        directory = path.parent
-        while directory not in {root, directory.parent} and is_package(directory):
-            packages.add(directory)
-            directory = directory.parent
-    findings.extend(
-        Finding(package / "__init__.py", 1, 1, "PY-27", f"package name {package.name!r} is lowercase with underscores")
-        for package in sorted(packages)
-        if not MODULE_NAME.fullmatch(package.name)
-    )
-    return findings
+    return [Finding(path, 1, 1, "PY-27", message) for path, message in PYNAMES.check_module_names(sources, root)]
 
 
 def check_layout(projects: list[Path]) -> list[Finding]:
@@ -524,7 +525,7 @@ def check_layout(projects: list[Path]) -> list[Finding]:
         findings.extend(
             Finding(child / "__init__.py", 1, 1, "PY-24", f"installable package {child.name!r} goes under src/")
             for child in sorted(project.parent.iterdir())
-            if child.is_dir() and child.name not in {"src", "tests"} and is_package(child)
+            if child.is_dir() and child.name not in {"src", "tests"} and PYNAMES.is_package(child)
         )
     return findings
 
@@ -536,7 +537,7 @@ def check_src_packages(sources: list[Path], root: Path) -> list[Finding]:
             continue
         directory = path.parent
         while directory.name != "src" and directory != root:
-            if not is_package(directory):
+            if not PYNAMES.is_package(directory):
                 missing.add(directory)
             directory = directory.parent
     return [
