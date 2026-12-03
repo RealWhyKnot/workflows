@@ -13,7 +13,7 @@ function Get-RuleHit {
     $rules = Join-Path $PSScriptRoot 'powershell/.github/lint/PSStyleRules.psm1'
     $records = @(Invoke-ScriptAnalyzer -ScriptDefinition $Code -CustomRulePath $rules)
     foreach ($record in $records) {
-        if ($record.RuleName -match '(StyleExitCode|StyleLiteralPath|StyleRelativePath)$') {
+        if ($record.RuleName -match '(StyleExitCode|StyleLiteralPath|StyleRelativePath|StyleSingleLetterName)$') {
             [string] $Matches[1]
         }
     }
@@ -64,7 +64,7 @@ $cases = @(
     }
     @{
         Name   = 'a native command in a loop checked after the loop'
-        Code   = "foreach (`$r in `$rs) { git fetch `$r }`nif (`$LASTEXITCODE -ne 0) { throw 'x' }`n"
+        Code   = "foreach (`$remote in `$remotes) { git fetch `$remote }`nif (`$LASTEXITCODE -ne 0) { throw 'x' }`n"
         Expect = @('StyleExitCode')
     }
     @{ Name = 'an unknown tool counts as native'; Code = "notarealtool --flag`n"; Expect = @('StyleExitCode') }
@@ -103,6 +103,36 @@ $cases = @(
         Code   = "`$text = [IO.File]::ReadAllText((Join-Path `$PSScriptRoot 'config.json'))`n"
         Expect = @()
     }
+    @{ Name = 'a single-letter assignment'; Code = "`$x = 1`n"; Expect = @('StyleSingleLetterName') }
+    @{ Name = 'a single-letter parameter'; Code = "param([int]`$p)`n"; Expect = @('StyleSingleLetterName') }
+    @{
+        Name   = 'a single-letter foreach variable'
+        Code   = "foreach (`$i in `$items) { Write-Output `$i }`n"
+        Expect = @('StyleSingleLetterName')
+    }
+    @{
+        Name   = 'a single-letter tuple assignment'
+        Code   = "`$a, `$b = 1, 2`n"
+        Expect = @('StyleSingleLetterName', 'StyleSingleLetterName')
+    }
+    @{ Name = 'a single-letter function'; Code = "function f {}`n"; Expect = @('StyleSingleLetterName') }
+    @{
+        Name   = 'an underscore-prefixed single-letter variable'
+        Code   = "`$_x = 1`n"
+        Expect = @('StyleSingleLetterName')
+    }
+    @{ Name = 'a scoped single-letter variable'; Code = "`$script:x = 1`n"; Expect = @('StyleSingleLetterName') }
+    @{
+        Name   = 'an automatic underscore variable'
+        Code   = "foreach (`$item in `$items) { `$null = `$_ }`n"
+        Expect = @()
+    }
+    @{ Name = 'an automatic status variable'; Code = "`$ok = `$?`n"; Expect = @() }
+    @{ Name = 'an environment single-letter variable'; Code = "`$env:X = '1'`n"; Expect = @() }
+    @{ Name = 'a single-letter member assignment'; Code = "`$obj.x = 1`n"; Expect = @() }
+    @{ Name = 'an indexed assignment'; Code = "`$arr[0] = 1`n"; Expect = @() }
+    @{ Name = 'a spelled-out variable'; Code = "`$item = 1`n"; Expect = @() }
+    @{ Name = 'a spelled-out function'; Code = "function Test-Item {}`n"; Expect = @() }
 )
 
 $failed = 0

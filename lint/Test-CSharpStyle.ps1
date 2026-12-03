@@ -149,6 +149,7 @@ try {
     foreach ($case in $unityCases) {
         $index++
         $case.Unity = $true
+        $case.Diagnostic = '^Sample\.cs\(1,\d+\): CS-14 log exceptions with Debug\.LogException\(ex, context\)$'
         $case.Root = Join-Path $repository "case-$index"
         $null = [IO.Directory]::CreateDirectory((Join-Path $case.Root '.github/lint'))
         $null = [IO.Directory]::CreateDirectory((Join-Path $case.Root 'ProjectSettings'))
@@ -158,12 +159,112 @@ try {
         [IO.File]::WriteAllText((Join-Path $case.Root 'Sample.cs'), $code)
         $case.ExpectedCode = if ($case.Finding) { 1 } else { 0 }
     }
+    $nameCases = @(
+        @{
+            Name = 'single-letter local var'; Letter = 'x'
+            Code = 'class Sample { void Run() { int x = 1; } }'
+        }
+        @{
+            Name = 'single-letter using var'; Letter = 'x'
+            Code = 'class Sample { void Run() { using var x = Open(); } }'
+        }
+        @{
+            Name = 'single-letter parameter'; Letter = 'p'
+            Code = 'class Sample { void Run(int p) { } }'
+        }
+        @{
+            Name = 'single-letter lambda parameter'; Letter = 'x'
+            Code = 'class Sample { void Run() { Func<int, int> fn = x => x + 1; } }'
+        }
+        @{
+            Name = 'single-letter foreach var'; Letter = 'i'
+            Code = 'class Sample { void Run(int[] items) { foreach (int i in items) { } } }'
+        }
+        @{
+            Name = 'single-letter catch var'; Letter = 'e'
+            Code = 'class Sample { void Run() { try { Work(); } catch (Exception e) { Work(); } } }'
+        }
+        @{
+            Name = 'single-letter type param'; Letter = 'T'
+            Code = 'class Box<T> { }'
+        }
+        @{
+            Name = 'single-letter underscore field'; Letter = '_x'
+            Code = 'class Sample { int _x; }'
+        }
+        @{
+            Name = 'single-letter pattern designation'; Letter = 'x'
+            Code = 'class Sample { void Run(object value) { if (value is int x) { Work(x); } } }'
+        }
+        @{
+            Name = 'single-letter deconstruction'; Letter = 'a'
+            Code = 'class Sample { void Run((int, int) pair) { var (a, second) = pair; } }'
+        }
+        @{
+            Name = 'single-letter method'; Letter = 'M'
+            Code = 'class Sample { void M() { } }'
+        }
+        @{
+            Name = 'single-letter property'; Letter = 'P'
+            Code = 'class Sample { int P { get; set; } }'
+        }
+        @{
+            Name = 'single-letter type'; Letter = 'C'
+            Code = 'class C { }'
+        }
+        @{
+            Name = 'single-letter linq range variable'; Letter = 'n'
+            Code = 'class Sample { void Run(int[] items) { var query = from n in items select n; } }'
+        }
+        @{
+            Name = 'single-letter label'; Letter = 'a'
+            Code = 'class Sample { void Run() { a: return; } }'
+        }
+        @{
+            Name = 'discard local and lambda'; Letter = ''
+            Code = 'class Sample { void Run() { _ = 1; Func<int, int, int> sum = (_, second) => second; } }'
+        }
+        @{
+            Name = 'multi-char type param'; Letter = ''
+            Code = 'class Map<TKey> { }'
+        }
+        @{
+            Name = 'multi-char local'; Letter = ''
+            Code = 'class Sample { void Run() { int item = 1; } }'
+        }
+        @{
+            Name = 'member access single-letter property'; Letter = ''
+            Code = 'class Sample { int Run(Point point) { return point.X; } }'
+        }
+        @{
+            Name = 'anonymous object property initializer'; Letter = ''
+            Code = 'class Sample { void Run() { var item = new { X = 1 }; } }'
+        }
+        @{
+            Name = 'nameless catch'; Letter = ''
+            Code = 'class Sample { void Run() { try { Work(); } catch (Exception) { Work(); } } }'
+        }
+    )
+    foreach ($case in $nameCases) {
+        $index++
+        $case.Unity = $true
+        $case.Finding = [bool]$case.Letter
+        $escaped = [regex]::Escape($case.Letter)
+        $case.Diagnostic = "^Sample\.cs\(1,\d+\): GEN-8 single-letter name '$escaped'; spell the name out$"
+        $case.Root = Join-Path $repository "case-$index"
+        $null = [IO.Directory]::CreateDirectory((Join-Path $case.Root '.github/lint'))
+        $null = [IO.Directory]::CreateDirectory((Join-Path $case.Root 'ProjectSettings'))
+        [IO.File]::WriteAllText((Join-Path $case.Root '.github/lint/vendored-paths.txt'), '')
+        [IO.File]::WriteAllText((Join-Path $case.Root 'ProjectSettings/ProjectVersion.txt'), '2022.3.22f1')
+        [IO.File]::WriteAllText((Join-Path $case.Root 'Sample.cs'), $case.Code)
+        $case.ExpectedCode = if ($case.Finding) { 1 } else { 0 }
+    }
     $null = & git -C $repository init -q --template=
     if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the test repository.' }
     $null = & git -C $repository add -- . @untracked
     if ($LASTEXITCODE -ne 0) { throw 'Could not index the test cases.' }
     $throttle = [Math]::Max(2, [Math]::Floor([Environment]::ProcessorCount / 2))
-    $allCases = @($cases) + @($unityCases)
+    $allCases = @($cases) + @($unityCases) + @($nameCases)
     $check = {
         param([string] $Assembly, [string] $Root)
         $output = & dotnet $Assembly $Root 2>&1
@@ -173,12 +274,11 @@ try {
             Start-ThreadJob -ThrottleLimit $throttle -ScriptBlock $check -ArgumentList $assembly, $case.Root
         })
     $results = @(foreach ($job in $jobs) { Receive-Job -Job $job -Wait -AutoRemoveJob })
-    $diagnostic = '^Sample.cs\(1,\d+\): CS-14 log exceptions with Debug\.LogException\(ex, context\)$'
     for ($position = 0; $position -lt $allCases.Count; $position++) {
         $case = $allCases[$position]
         $result = $results[$position]
         $isMatch = if (-not $case.Unity) { $result.Text -ceq $case.Expected }
-        elseif ($case.Finding) { $result.Text -cmatch $diagnostic }
+        elseif ($case.Finding) { $result.Text -cmatch $case.Diagnostic }
         else { $result.Text -ceq '' }
         if ($result.Code -ne $case.ExpectedCode -or -not $isMatch) {
             $wanted = "exit $($case.ExpectedCode) and '$($case.Expected)'"

@@ -66,6 +66,7 @@ internal static class CSharpStyle
             CheckTypes(path, tree, caught, findings);
             CheckCatches(path, tree, findings);
             CheckStringLoops(path, tree, findings);
+            CheckSingleLetterNames(path, tree, findings);
             if (isUnity)
             {
                 CheckUnity(path, tree, findings);
@@ -85,25 +86,18 @@ internal static class CSharpStyle
             CheckDotNetLayout(root, own, trees, findings);
         }
 
-        foreach (string finding in findings)
-        {
-            Console.WriteLine(finding);
-        }
+        findings.ForEach(Console.WriteLine);
 
         return findings.Count == 0 ? 0 : 1;
     }
 
     private static List<string> ListTracked(string root)
     {
-        ProcessStartInfo start = new("git")
+        ProcessStartInfo start = new("git") { RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (string argument in (string[])["-C", root, "ls-files", "-z"])
         {
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-        };
-        start.ArgumentList.Add("-C");
-        start.ArgumentList.Add(root);
-        start.ArgumentList.Add("ls-files");
-        start.ArgumentList.Add("-z");
+            start.ArgumentList.Add(argument);
+        }
         using Process git = Process.Start(start) ?? throw new InvalidOperationException("git ls-files didn't start");
         string output = git.StandardOutput.ReadToEnd();
         git.WaitForExit();
@@ -149,20 +143,17 @@ internal static class CSharpStyle
         return manifest.RootElement.TryGetProperty("name", out JsonElement name) ? name.GetString() ?? string.Empty : string.Empty;
     }
 
-    private static string LastName(TypeSyntax? type)
+    private static string LastName(TypeSyntax? type) => type switch
     {
-        return type switch
-        {
-            QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
-            SimpleNameSyntax simple => simple.Identifier.ValueText,
-            null => string.Empty,
-            _ => type.ToString(),
-        };
-    }
+        QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
+        SimpleNameSyntax simple => simple.Identifier.ValueText,
+        null => string.Empty,
+        _ => type.ToString(),
+    };
 
-    private static void Add(List<string> findings, string path, SyntaxNode node, string rule, string message)
+    private static void Add(List<string> findings, string path, SyntaxNodeOrToken node, string rule, string message)
     {
-        FileLinePositionSpan span = node.GetLocation().GetLineSpan();
+        FileLinePositionSpan span = (node.GetLocation() ?? Location.None).GetLineSpan();
         findings.Add($"{path}({span.StartLinePosition.Line + 1},{span.StartLinePosition.Character + 1}): {rule} {message}");
     }
 
@@ -192,9 +183,8 @@ internal static class CSharpStyle
                 Add(findings, path, clause, "CS-7", "use the Try method instead of catching " + LastName(clause.Declaration?.Type));
             }
 
-            bool hasConditionalRethrow = clause.Block.Statements.OfType<IfStatementSyntax>()
-                .Any(branch => branch.Statement.DescendantNodesAndSelf().OfType<ThrowStatementSyntax>().Any(statement => statement.Expression is null));
-            if (hasConditionalRethrow)
+            if (clause.Block.Statements.OfType<IfStatementSyntax>().Any(branch =>
+                branch.Statement.DescendantNodesAndSelf().OfType<ThrowStatementSyntax>().Any(statement => statement.Expression is null)))
             {
                 Add(findings, path, clause, "CS-12", "use an exception filter (catch ... when) instead of a conditional throw;");
             }
@@ -208,25 +198,53 @@ internal static class CSharpStyle
 
     private static void CheckStringLoops(string path, SyntaxNode tree, List<string> findings)
     {
-        foreach (AssignmentExpressionSyntax assignment in tree.DescendantNodes().OfType<AssignmentExpressionSyntax>())
+        foreach (AssignmentExpressionSyntax assignment in tree.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+            .Where(assignment => assignment.IsKind(SyntaxKind.AddAssignmentExpression) && IsStringExpression(assignment.Right) && IsInLoop(assignment)))
         {
-            if (assignment.IsKind(SyntaxKind.AddAssignmentExpression) && IsStringExpression(assignment.Right) && IsInLoop(assignment))
+            Add(findings, path, assignment, "CS-18", "build strings in loops with StringBuilder");
+        }
+    }
+
+    private static void CheckSingleLetterNames(string path, SyntaxNode tree, List<string> findings)
+    {
+        foreach (SyntaxNode node in tree.DescendantNodes())
+        {
+            SyntaxToken? token = node switch
             {
-                Add(findings, path, assignment, "CS-18", "build strings in loops with StringBuilder");
+                VariableDeclaratorSyntax declarator => declarator.Identifier,
+                ParameterSyntax parameter => parameter.Identifier,
+                TypeParameterSyntax typeParameter => typeParameter.Identifier,
+                MethodDeclarationSyntax method => method.Identifier,
+                LocalFunctionStatementSyntax local => local.Identifier,
+                PropertyDeclarationSyntax property => property.Identifier,
+                EventDeclarationSyntax eventDeclaration => eventDeclaration.Identifier,
+                DelegateDeclarationSyntax delegateDeclaration => delegateDeclaration.Identifier,
+                BaseTypeDeclarationSyntax baseType => baseType.Identifier,
+                ForEachStatementSyntax loop => loop.Identifier,
+                CatchDeclarationSyntax caught => caught.Identifier,
+                SingleVariableDesignationSyntax designation => designation.Identifier,
+                FromClauseSyntax from => from.Identifier,
+                LetClauseSyntax let => let.Identifier,
+                JoinClauseSyntax join => join.Identifier,
+                JoinIntoClauseSyntax joinInto => joinInto.Identifier,
+                QueryContinuationSyntax continuation => continuation.Identifier,
+                LabeledStatementSyntax labeled => labeled.Identifier,
+                _ => null,
+            };
+            if (token is SyntaxToken identifier && identifier.ValueText.TrimStart('@').TrimStart('_') is { Length: 1 } bare && char.IsLetter(bare[0]))
+            {
+                Add(findings, path, identifier, "GEN-8", $"single-letter name '{identifier.ValueText}'; spell the name out");
             }
         }
     }
 
-    private static bool IsStringExpression(ExpressionSyntax expression)
+    private static bool IsStringExpression(ExpressionSyntax expression) => expression switch
     {
-        return expression switch
-        {
-            InterpolatedStringExpressionSyntax => true,
-            LiteralExpressionSyntax literal => literal.IsKind(SyntaxKind.StringLiteralExpression),
-            BinaryExpressionSyntax binary => binary.IsKind(SyntaxKind.AddExpression) && (IsStringExpression(binary.Left) || IsStringExpression(binary.Right)),
-            _ => false,
-        };
-    }
+        InterpolatedStringExpressionSyntax => true,
+        LiteralExpressionSyntax literal => literal.IsKind(SyntaxKind.StringLiteralExpression),
+        BinaryExpressionSyntax binary => binary.IsKind(SyntaxKind.AddExpression) && (IsStringExpression(binary.Left) || IsStringExpression(binary.Right)),
+        _ => false,
+    };
 
     private static bool IsInLoop(SyntaxNode node)
     {
@@ -294,18 +312,17 @@ internal static class CSharpStyle
 
             foreach (SyntaxNode declaration in scope.DescendantNodes(node => node == scope || !IsVariableScope(node)))
             {
-                switch (declaration)
+                bool? match = declaration switch
                 {
-                    case CatchDeclarationSyntax caught when string.Equals(caught.Identifier.ValueText, name, StringComparison.Ordinal):
-                        return true;
-                    case ParameterSyntax parameter when string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal):
-                        return IsExceptionType(parameter.Type);
-                    case VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax variable } local when string.Equals(local.Identifier.ValueText, name, StringComparison.Ordinal):
-                        return IsExceptionType(variable.Type);
-                    case SingleVariableDesignationSyntax pattern when string.Equals(pattern.Identifier.ValueText, name, StringComparison.Ordinal):
-                        return pattern.Parent is DeclarationPatternSyntax typed && IsExceptionType(typed.Type);
-                    default:
-                        break;
+                    CatchDeclarationSyntax caught when string.Equals(caught.Identifier.ValueText, name, StringComparison.Ordinal) => true,
+                    ParameterSyntax parameter when string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal) => IsExceptionType(parameter.Type),
+                    VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax variable } local when string.Equals(local.Identifier.ValueText, name, StringComparison.Ordinal) => IsExceptionType(variable.Type),
+                    SingleVariableDesignationSyntax pattern when string.Equals(pattern.Identifier.ValueText, name, StringComparison.Ordinal) => pattern.Parent is DeclarationPatternSyntax typed && IsExceptionType(typed.Type),
+                    _ => null,
+                };
+                if (match is bool result)
+                {
+                    return result;
                 }
             }
         }
@@ -326,41 +343,29 @@ internal static class CSharpStyle
         string where = method.Identifier.ValueText;
         foreach (SyntaxNode node in method.DescendantNodes())
         {
-            switch (node)
+            string? issue = node switch
             {
-                case InvocationExpressionSyntax call when CachedLookups.Contains(InvokedName(call)):
-                    Add(findings, path, call, "CS-19", $"cache {InvokedName(call)} in a field, not in {where}");
-                    break;
-                case InvocationExpressionSyntax call when call.Expression is MemberAccessExpressionSyntax && LinqMethods.Contains(InvokedName(call)):
-                    Add(findings, path, call, "CS-19", $"no LINQ in {where}");
-                    break;
-                case ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax or CollectionExpressionSyntax:
-                    Add(findings, path, node, "CS-19", $"no new arrays in {where}");
-                    break;
-                case MemberAccessExpressionSyntax access when MeshArrays.Contains(access.Name.Identifier.ValueText) && access.Parent is not AssignmentExpressionSyntax:
-                    Add(findings, path, access, "CS-19", $"{access.Name.Identifier.ValueText} copies the array on every read; read it once outside {where}");
-                    break;
-                case InterpolatedStringExpressionSyntax when isFrame:
-                    Add(findings, path, node, "CS-19", $"no string building in {where}");
-                    break;
-                case BinaryExpressionSyntax binary when isFrame && binary.IsKind(SyntaxKind.AddExpression) && IsStringExpression(binary):
-                    Add(findings, path, node, "CS-19", $"no string building in {where}");
-                    break;
-                default:
-                    break;
+                InvocationExpressionSyntax call when CachedLookups.Contains(InvokedName(call)) => $"cache {InvokedName(call)} in a field, not in {where}",
+                InvocationExpressionSyntax call when call.Expression is MemberAccessExpressionSyntax && LinqMethods.Contains(InvokedName(call)) => $"no LINQ in {where}",
+                ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax or CollectionExpressionSyntax => $"no new arrays in {where}",
+                MemberAccessExpressionSyntax access when MeshArrays.Contains(access.Name.Identifier.ValueText) && access.Parent is not AssignmentExpressionSyntax => $"{access.Name.Identifier.ValueText} copies the array on every read; read it once outside {where}",
+                InterpolatedStringExpressionSyntax when isFrame => $"no string building in {where}",
+                BinaryExpressionSyntax binary when isFrame && binary.IsKind(SyntaxKind.AddExpression) && IsStringExpression(binary) => $"no string building in {where}",
+                _ => null,
+            };
+            if (issue is not null)
+            {
+                Add(findings, path, node, "CS-19", issue);
             }
         }
     }
 
-    private static string InvokedName(InvocationExpressionSyntax call)
+    private static string InvokedName(InvocationExpressionSyntax call) => call.Expression switch
     {
-        return call.Expression switch
-        {
-            MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
-            SimpleNameSyntax simple => simple.Identifier.ValueText,
-            _ => string.Empty,
-        };
-    }
+        MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
+        SimpleNameSyntax simple => simple.Identifier.ValueText,
+        _ => string.Empty,
+    };
 
     private static bool HasStopInFinally(InvocationExpressionSyntax call)
     {
@@ -394,12 +399,10 @@ internal static class CSharpStyle
             }
         }
 
-        foreach (AttributeSyntax attribute in tree.DescendantNodes().OfType<AttributeSyntax>())
+        foreach (AttributeSyntax attribute in tree.DescendantNodes().OfType<AttributeSyntax>()
+            .Where(attribute => attribute.Parent is AttributeListSyntax { Target.Identifier.ValueText: "assembly" } && LastName(attribute.Name).StartsWith("InternalsVisibleTo", StringComparison.Ordinal)))
         {
-            if (attribute.Parent is AttributeListSyntax { Target.Identifier.ValueText: "assembly" } && LastName(attribute.Name).StartsWith("InternalsVisibleTo", StringComparison.Ordinal))
-            {
-                Add(findings, path, attribute, "CS-22", "declare InternalsVisibleTo as an item in the csproj");
-            }
+            Add(findings, path, attribute, "CS-22", "declare InternalsVisibleTo as an item in the csproj");
         }
 
         if (!isCore)
@@ -407,21 +410,16 @@ internal static class CSharpStyle
             return;
         }
 
-        foreach (MemberAccessExpressionSyntax access in tree.DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+        foreach (MemberAccessExpressionSyntax access in tree.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Where(access => access.Expression.ToString() is "DateTime" or "DateTimeOffset" && ClockMembers.Contains(access.Name.Identifier.ValueText)))
         {
-            if (access.Expression.ToString() is "DateTime" or "DateTimeOffset" && ClockMembers.Contains(access.Name.Identifier.ValueText))
-            {
-                Add(findings, path, access, "CS-23", "inject TimeProvider instead of reading the clock");
-            }
+            Add(findings, path, access, "CS-23", "inject TimeProvider instead of reading the clock");
         }
     }
 
     private static void CheckDotNetLayout(string root, List<string> own, List<(string Path, SyntaxNode Root)> trees, List<string> findings)
     {
-        foreach (string required in RootFiles.Where(file => !own.Contains(file)))
-        {
-            findings.Add($"{required}(1,1): CS-24 missing at the repo root");
-        }
+        findings.AddRange(RootFiles.Where(file => !own.Contains(file)).Select(file => $"{file}(1,1): CS-24 missing at the repo root"));
 
         if (own.Count(path => !path.Contains('/', StringComparison.Ordinal) && path.EndsWith(".slnx", StringComparison.Ordinal)) != 1)
         {
@@ -460,19 +458,15 @@ internal static class CSharpStyle
         foreach (string path in own.Where(path => Path.GetFileName(path) is "packages.lock.json"))
         {
             using var packages = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, path)));
-            if (!packages.RootElement.TryGetProperty("dependencies", out JsonElement dependencies))
+            if (packages.RootElement.TryGetProperty("dependencies", out JsonElement dependencies))
             {
-                continue;
-            }
-
-            foreach (JsonProperty framework in dependencies.EnumerateObject())
-            {
-                foreach (JsonProperty package in framework.Value.EnumerateObject())
+                string? hit = dependencies.EnumerateObject()
+                    .SelectMany(framework => framework.Value.EnumerateObject())
+                    .Select(package => package.Name)
+                    .FirstOrDefault(name => name is "Microsoft.NET.ILLink.Tasks" or "Microsoft.DotNet.ILCompiler");
+                if (hit is not null)
                 {
-                    if (package.Name is "Microsoft.NET.ILLink.Tasks" or "Microsoft.DotNet.ILCompiler")
-                    {
-                        return package.Name;
-                    }
+                    return hit;
                 }
             }
         }
@@ -537,21 +531,13 @@ internal static class CSharpStyle
                 IdentifierNameSyntax name => name.Identifier.ValueText,
                 _ => string.Empty,
             })];
-        List<string> needed = ["UnhandledException", "UnobservedTaskException"];
-        if (Property(xml, "UseWindowsForms") is "true")
-        {
-            needed.Add("ThreadException");
-        }
-
-        if (Property(xml, "UseWPF") is "true")
-        {
-            needed.Add("DispatcherUnhandledException");
-        }
-
-        foreach (string hook in needed.Where(hook => !hooks.Contains(hook)))
-        {
-            findings.Add($"{project}(1,1): CS-13 the entry point subscribes to {hook}");
-        }
+        string[] needed = [
+            "UnhandledException",
+            "UnobservedTaskException",
+            .. Property(xml, "UseWindowsForms") is "true" ? (string[])["ThreadException"] : [],
+            .. Property(xml, "UseWPF") is "true" ? (string[])["DispatcherUnhandledException"] : [],
+        ];
+        findings.AddRange(needed.Where(hook => !hooks.Contains(hook)).Select(hook => $"{project}(1,1): CS-13 the entry point subscribes to {hook}"));
     }
 
     private static void CheckUnityLayout(string root, List<string> own, List<string> packageRoots, List<string> findings)
