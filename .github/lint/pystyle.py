@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import logging
 import re
 import shutil
@@ -8,7 +9,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -21,12 +22,14 @@ class Pynames(Protocol):
 
 
 def load_pynames() -> Pynames:
-    lint_dir = str(Path(__file__).resolve().parent)
-    if lint_dir not in sys.path:
-        sys.path.insert(0, lint_dir)
-    import pynames
-
-    return pynames
+    spec = importlib.util.spec_from_file_location("pynames", Path(__file__).resolve().parent / "pynames.py")
+    if spec is None or spec.loader is None:
+        msg = "cannot load pynames"
+        raise ImportError(msg)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["pynames"] = module
+    spec.loader.exec_module(module)
+    return cast("Pynames", module)
 
 
 PYNAMES = load_pynames()
@@ -588,12 +591,9 @@ def main() -> int:
     except (subprocess.CalledProcessError, OSError) as error:
         sys.stderr.write(f"can't list the files to check: {error}\n")
         return 2
-    for finding in findings:
-        sys.stdout.write(finding.render() + "\n")
     if findings:
-        sys.stdout.write(f"{len(findings)} findings\n")
-        return 1
-    return 0
+        sys.stdout.write("".join(f"{finding.render()}\n" for finding in findings) + f"{len(findings)} findings\n")
+    return 1 if findings else 0
 
 
 if __name__ == "__main__":
