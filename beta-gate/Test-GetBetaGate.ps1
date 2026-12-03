@@ -21,8 +21,11 @@ function New-Repo {
     $script:repo = Join-Path $script:sandbox "repo$($script:repoCount)"
     $script:stream = [System.Text.StringBuilder]::new()
     $script:tips = @{}
+    $script:trees = @{}
+    $script:branchEdits = @{ main = [System.Collections.Generic.HashSet[string]]::new() }
     $script:branch = 'main'
     $script:mark = 0
+    $script:dirty = $true
     New-Commit -Subject 'feat: seed' -Files @('src/app.txt')
 }
 
@@ -34,19 +37,44 @@ function New-Commit {
     $null = $script:stream.Append("commit refs/heads/$($script:branch)`nmark :$($script:mark)`n")
     $null = $script:stream.Append("committer Test <test@example.com> $(1757000000 + $script:mark) +0000`n")
     Add-Data -Text $Subject
+    $tree = @{}
     if ($script:tips.ContainsKey($script:branch)) {
-        $null = $script:stream.Append("from :$($script:tips[$script:branch])`n")
+        $parentMark = $script:tips[$script:branch]
+        $null = $script:stream.Append("from :$parentMark`n")
+        foreach ($entry in $script:trees[$parentMark].GetEnumerator()) {
+            $tree[$entry.Key] = $entry.Value
+        }
     }
-    if ($Merge) { $null = $script:stream.Append("merge :$($script:tips[$Merge])`n") }
+    if ($Merge) {
+        $mergeMark = $script:tips[$Merge]
+        $null = $script:stream.Append("merge :$mergeMark`n")
+        $mergeTree = $script:trees[$mergeMark]
+        foreach ($file in $script:branchEdits[$Merge]) {
+            if ($Files -contains $file) { continue }
+            $content = $mergeTree[$file]
+            $tree[$file] = $content
+            $null = $script:branchEdits[$script:branch].Add($file)
+            $path = Join-Path $script:repo $file
+            $null = New-Item -ItemType Directory -Path (Split-Path $path) -Force
+            [System.IO.File]::WriteAllText($path, $content)
+            $null = $script:stream.Append("M 100644 inline $file`n")
+            Add-Data -Text $content
+        }
+    }
     foreach ($file in $Files) {
         $path = Join-Path $script:repo $file
         $null = New-Item -ItemType Directory -Path (Split-Path $path) -Force
         [System.IO.File]::AppendAllText($path, [System.Guid]::NewGuid().ToString('N') + "`n")
+        $content = [System.IO.File]::ReadAllText($path)
+        $tree[$file] = $content
+        $null = $script:branchEdits[$script:branch].Add($file)
         $null = $script:stream.Append("M 100644 inline $file`n")
-        Add-Data -Text ([System.IO.File]::ReadAllText($path))
+        Add-Data -Text $content
     }
     $null = $script:stream.Append("`n")
+    $script:trees[$script:mark] = $tree
     $script:tips[$script:branch] = $script:mark
+    $script:dirty = $true
 }
 
 function Add-Tag {
@@ -60,13 +88,17 @@ function Add-Tag {
     } else {
         $null = $script:stream.Append("reset refs/tags/$Name`nfrom :$tip`n`n")
     }
+    $script:dirty = $true
 }
 
 function Switch-Branch {
     [CmdletBinding()]
     [OutputType([void])]
     param([string] $Name, [switch] $Create)
-    if ($Create) { $script:tips[$Name] = $script:tips[$script:branch] }
+    if ($Create) {
+        $script:tips[$Name] = $script:tips[$script:branch]
+        $script:branchEdits[$Name] = [System.Collections.Generic.HashSet[string]]::new()
+    }
     $script:branch = $Name
 }
 
@@ -74,14 +106,18 @@ function Sync-Repo {
     [CmdletBinding()]
     [OutputType([void])]
     param()
-    if ($script:built -eq $script:repo) { return }
+    if (-not $script:dirty) { return }
     Pop-Location -ErrorAction SilentlyContinue
+    $gitDir = Join-Path $script:repo '.git'
+    if (Test-Path -LiteralPath $gitDir) {
+        Remove-Item -LiteralPath $gitDir -Recurse -Force
+    }
     $out = & git init --quiet --initial-branch=main --template= $script:repo 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git init $($script:repo) failed: $out" }
     $out = "$($script:stream)done`n" | & git -C $script:repo fast-import --quiet --done 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git fast-import into $($script:repo) failed: $out" }
     Push-Location -LiteralPath $script:repo
-    $script:built = $script:repo
+    $script:dirty = $false
 }
 
 function Assert-Gate {
@@ -113,7 +149,7 @@ $script:failures = 0
 $script:sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('beta-gate-' + [System.Guid]::NewGuid().ToString('N'))
 $script:outFile = Join-Path $script:sandbox 'out.txt'
 $script:repo = ''
-$script:built = ''
+$script:dirty = $false
 $script:repoCount = 0
 
 try {
@@ -189,6 +225,38 @@ try {
     New-Commit -Subject 'ci: unrelated' -Files @('.github/x.yml')
     New-Commit -Subject 'Merge branch topic' -Merge 'topic'
     Assert-Gate -Name 'commits brought in by a merge are evaluated' -Params @{} -Expected @{ has_changes = 'true' }
+    $mergedTree = @(& git ls-tree -r --name-only HEAD)
+    if ($LASTEXITCODE -ne 0) { throw 'git ls-tree failed' }
+    if ($mergedTree -contains 'src/loop.txt') {
+        Write-Host 'ok    merge commit tree includes merged branch files'
+    } else {
+        Write-Host 'FAIL  merge commit tree includes merged branch files -- src/loop.txt missing from HEAD'
+        $script:failures++
+    }
+
+    New-Repo
+    Add-Tag -Name 'v2026.9.1.0'
+    Switch-Branch -Name 'topic' -Create
+    New-Commit -Subject 'ci: internal refactor' -Files @('src/loop.txt')
+    Switch-Branch -Name 'main'
+    New-Commit -Subject 'Merge branch topic' -Merge 'topic'
+    Assert-Gate -Name 'merge commit itself is skipped even with merged source files' -Params @{} -Expected @{
+        has_changes = 'false'
+    }
+
+    New-Repo
+    Add-Tag -Name 'v2026.9.1.0'
+    Assert-Gate -Name 'tag on HEAD has no changes before adding a commit' -Params @{} -Expected @{
+        has_changes = 'false'; base = 'v2026.9.1.0'
+    }
+    New-Commit -Subject 'feat: add feature after first check' -Files @('src/feature.txt')
+    Assert-Gate -Name 'adding a commit after Assert-Gate updates the gate result' -Params @{} -Expected @{
+        has_changes = 'true'; base = 'v2026.9.1.0'
+    }
+    Add-Tag -Name 'v2026.9.2.0'
+    Assert-Gate -Name 'adding a tag after Assert-Gate updates the gate result' -Params @{} -Expected @{
+        has_changes = 'false'; base = 'v2026.9.2.0'
+    }
 
     New-Repo
     Add-Tag -Name 'v2026.9.1.0'
