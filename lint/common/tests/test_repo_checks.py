@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from typing import override
 
-from lint.common.tests.test_style_check import NO_WINDOW, SCRIPT, VENDORED, RepoCase, lines
+from lint.common.tests.test_style_check import NO_WINDOW, SCRIPT, VENDORED, RepoCase, git, lines
 
 WINDOWS = os.name == "nt"
 REAL_GITLEAKS = shutil.which("gitleaks")
@@ -69,6 +69,8 @@ class RepoChecksTests(RepoCase):
                 root = root.parent
             path = os.pathsep.join([path, str(root / "usr" / "bin"), str(root / "cmd")])
         self.environment = dict(os.environ, PATH=path, CALL_LOG=str(self.log), CI="false")
+        for key in ("GITHUB_EVENT_NAME", "CARGO_DENY_STRICT_ADVISORIES", "WORKFLOWS_ROOT"):
+            _ = self.environment.pop(key, None)
         if not WINDOWS:
             for name in ("git", "mktemp", "rm", "awk", "sed", "timeout"):
                 executable = shutil.which(name)
@@ -118,6 +120,13 @@ class RepoChecksTests(RepoCase):
             r"    manifest=${manifest//\//\\}",
             "  fi",
             "  printf '%s\\n' \"$manifest\"",
+            "fi",
+            "if [[ $TOOL_NAME == cargo && ${1:-} == deny && -n ${FAIL_DENY_KIND:-} ]]; then",
+            '  for arg in "$@"; do',
+            '    if [[ $arg == "${FAIL_DENY_KIND}" ]]; then',
+            "      exit 1",
+            "    fi",
+            "  done",
             "fi",
             'if [[ $TOOL_NAME == "${FAIL_TOOL:-}" ]]; then',
             "  exit 1",
@@ -190,11 +199,33 @@ class RepoChecksTests(RepoCase):
         self.assertEqual(sorted(line.split()[-1] for line in output if line.startswith("File:")), ["source.txt"])
 
     def test_hook_scans_unpushed_branches(self) -> None:
+        self.write("note.txt", "hello\n")
+        self.stage()
+        git(
+            "-C",
+            str(self.root),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        )
         result = self.run_runner()
         self.assertEqual(result.returncode, 0, result.stderr)
-        scan = next(call for call in self.calls() if call[0] == "gitleaks")
-        self.assertIn("--log-opts=--branches --not --remotes", scan)
-        self.assertIn("--ignore-gitleaks-allow", scan)
+        scans = [call for call in self.calls() if call[0] == "gitleaks"]
+        self.assertEqual([scan[1] for scan in scans], ["dir", "git"])
+        self.assertIn("--log-opts=--branches --not --remotes", scans[1])
+        self.assertIn("--ignore-gitleaks-allow", scans[1])
+
+    def test_local_runs_gitleaks_dir_and_skips_git_without_unpushed_commits(self) -> None:
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        scans = [call for call in self.calls() if call[0] == "gitleaks"]
+        self.assertEqual([scan[1] for scan in scans], ["dir"])
+        self.assertIn("--ignore-gitleaks-allow", scans[0])
 
     def test_missing_vendored_list_explains_setup(self) -> None:
         (self.root / ".github/lint/vendored-paths.txt").unlink()
@@ -255,7 +286,65 @@ class RepoChecksTests(RepoCase):
         manifests = {call[call.index("--manifest-path") + 1] for call in scans}
         expected = {str(self.root / name) for name in ("Cargo.toml", "rs/Cargo.toml", "apex/Cargo.toml")}
         self.assertEqual(manifests, expected)
-        self.assertEqual(len(scans), len(expected))
+        self.assertEqual(len(scans), 2 * len(expected))
+        checks = {tuple(call[call.index("check") + 1 :]) for call in scans}
+        self.assertEqual(checks, {("bans", "licenses", "sources"), ("advisories",)})
+
+    def test_cargo_deny_advisories_warns_by_default_and_fails_when_strict(self) -> None:
+        self.write("Cargo.toml", "[workspace]\n")
+        self.environment["FAIL_DENY_KIND"] = "bans"
+        self.assertNotEqual(self.run_runner().returncode, 0)
+
+        self.environment["FAIL_DENY_KIND"] = "advisories"
+        local_result = self.run_runner()
+        self.assertEqual(local_result.returncode, 0, local_result.stderr)
+        self.assertIn("WARN: cargo-deny advisories check failed for", local_result.stderr)
+
+        self.environment["CI"] = "true"
+        ci_result = self.run_runner()
+        self.assertEqual(ci_result.returncode, 0, ci_result.stderr)
+        self.assertIn("::warning::cargo-deny advisories check failed for", ci_result.stdout)
+
+        self.environment["GITHUB_EVENT_NAME"] = "schedule"
+        self.assertNotEqual(self.run_runner().returncode, 0)
+
+        self.environment["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+        self.assertNotEqual(self.run_runner().returncode, 0)
+
+        _ = self.environment.pop("GITHUB_EVENT_NAME")
+        self.environment["CARGO_DENY_STRICT_ADVISORIES"] = "1"
+        self.assertNotEqual(self.run_runner().returncode, 0)
+
+    def test_local_workflow_syntax_and_conformance_discovery(self) -> None:
+        self.write(".github/workflows/ci.yml", "name: ci\n")
+        wf = self.root.parent / f"{self.root.name}-wf"
+        try:
+            for rel in ("workflow-syntax/Assert-WorkflowSyntax.ps1", "conformance/Assert-Conformance.ps1"):
+                script = wf / rel
+                script.parent.mkdir(parents=True, exist_ok=True)
+                _ = script.write_text("", encoding="utf-8")
+            pwsh = self.bin / "pwsh"
+            wrapper = (self.bin / "typos").read_text(encoding="utf-8").replace("TOOL_NAME=typos", "TOOL_NAME=pwsh", 1)
+            _ = pwsh.write_bytes(wrapper.encode("utf-8"))
+            pwsh.chmod(0o755)
+            self.environment["WORKFLOWS_ROOT"] = wf.as_posix()
+
+            local_result = self.run_runner()
+            self.assertEqual(local_result.returncode, 0, local_result.stderr)
+            pwsh_calls = [call for call in self.calls() if call[0] == "pwsh"]
+            self.assertEqual(len(pwsh_calls), 2)
+            self.assertIn(f"{wf.as_posix()}/workflow-syntax/Assert-WorkflowSyntax.ps1", pwsh_calls[0])
+            self.assertIn(f"{wf.as_posix()}/conformance/Assert-Conformance.ps1", pwsh_calls[1])
+            self.assertIn("-Pins", pwsh_calls[1])
+            self.assertIn("-LintBaseline", pwsh_calls[1])
+
+            self.log.unlink()
+            self.environment["CI"] = "true"
+            ci_result = self.run_runner()
+            self.assertEqual(ci_result.returncode, 0, ci_result.stderr)
+            self.assertEqual([call for call in self.calls() if call[0] == "pwsh"], [])
+        finally:
+            shutil.rmtree(wf, ignore_errors=True)
 
     def test_actions_are_checked_without_workflows(self) -> None:
         self.write("custom/action.yml", "name: custom\n")
