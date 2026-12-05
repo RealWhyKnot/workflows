@@ -55,17 +55,24 @@ function Install-DirectoryAtomic {
         [System.IO.Directory]::Move($stagingDir, $TargetDir)
         $movedTarget = $true
     } catch [System.Exception] {
-        if (-not $movedTarget -and $movedBackup -and (Test-Path -LiteralPath $backupDir) -and
-            -not (Test-Path -LiteralPath $TargetDir)) {
-            [System.IO.Directory]::Move($backupDir, $TargetDir)
-        }
-        if (Test-Path -LiteralPath $stagingDir) {
-            Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+        try {
+            if (-not $movedTarget -and $movedBackup -and (Test-Path -LiteralPath $backupDir) -and
+                -not (Test-Path -LiteralPath $TargetDir)) {
+                [System.IO.Directory]::Move($backupDir, $TargetDir)
+            }
+        } finally {
+            if (Test-Path -LiteralPath $stagingDir) {
+                Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
         throw
     }
     if ($movedBackup -and (Test-Path -LiteralPath $backupDir)) {
-        Remove-Item -LiteralPath $backupDir -Recurse -Force
+        try {
+            Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction Stop
+        } catch [System.Exception] {
+            Write-Host "Could not remove old NSIS backup '$backupDir': $_"
+        }
     }
 }
 
