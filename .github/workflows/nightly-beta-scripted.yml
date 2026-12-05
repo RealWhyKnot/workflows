@@ -66,7 +66,7 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.ci-workflow != '' && 45 || inputs.timeout-minutes }}
     outputs:
-      tag: ${{ steps.gate.outputs.has_changes == 'true' && steps.plan.outputs.next_tag || '' }}
+      tag: ${{ steps.gate.outputs.has_changes == 'true' && (inputs.ci-workflow == '' || steps.ci.outputs.passed == 'true') && steps.plan.outputs.next_tag || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,10 +112,12 @@ jobs:
           release-types: ${{ inputs.release-types }}
 
       - name: Wait for CI
+        id: ci
         if: steps.gate.outputs.has_changes == 'true' && inputs.ci-workflow != ''
         uses: RealWhyKnot/workflows/wait-for-ci@v1
         with:
           workflow: ${{ inputs.ci-workflow }}
+          fail-on-failed-ci: "false"
 
       - name: Report no changes
         if: steps.gate.outputs.has_changes != 'true'
@@ -125,7 +127,7 @@ jobs:
         run: Write-Host $env:MESSAGE
 
       - name: Push the tag
-        if: steps.gate.outputs.has_changes == 'true'
+        if: steps.gate.outputs.has_changes == 'true' && (inputs.ci-workflow == '' || steps.ci.outputs.passed == 'true')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,7 +144,7 @@ jobs:
           Write-Host "Pushed $env:TAG"
 
       - name: Dispatch the release
-        if: steps.gate.outputs.has_changes == 'true' && inputs.dispatch-release
+        if: steps.gate.outputs.has_changes == 'true' && (inputs.ci-workflow == '' || steps.ci.outputs.passed == 'true') && inputs.dispatch-release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

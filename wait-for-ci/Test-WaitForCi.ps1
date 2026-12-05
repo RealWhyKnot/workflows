@@ -41,6 +41,7 @@ function Invoke-Wait {
         [string] $Sha = 'c0',
         [int] $Timeout = 1,
         [int] $Grace = 0,
+        [bool] $FailOnFailedCi = $true,
         [scriptblock] $Change = $null
     )
     $state = @{ Minutes = 0.0; Runs = $Runs; Commits = $Commits; Change = $Change }
@@ -69,6 +70,7 @@ function Invoke-Wait {
         TimeoutMinutes = $Timeout
         GraceMinutes   = $Grace
         PollSeconds    = 1
+        FailOnFailedCi = $FailOnFailedCi
         Api            = $api
         Clock          = $clock
         OutputPath     = $out
@@ -105,6 +107,7 @@ $script:repo = 'o/r'
 
 $result = Invoke-Wait -Runs @{ c0 = @(New-Run) } -Commits @{ c0 = New-Commit -Parent 'c1' }
 Assert-Wait -Name 'a passing run on the commit passes' -Result $result -Code 0 -Contains 'sha=c0'
+Assert-Wait -Name 'a passing run writes passed=true' -Result $result -Code 0 -Contains 'passed=true'
 
 $result = Invoke-Wait -Runs @{ c0 = @(New-Run -Conclusion 'failure') } -Commits @{ c0 = New-Commit -Parent 'c1' }
 Assert-Wait -Name 'a failed run fails' -Result $result -Code 1 -Contains 'did not pass on c0'
@@ -159,6 +162,18 @@ $result = Invoke-Wait -Runs @{ c0 = @(New-Run -Status 'in_progress' -Conclusion 
     c0 = New-Commit -Parent 'c1'
 } -Timeout 1
 Assert-Wait -Name 'a run still going past the timeout fails' -Result $result -Code 1 -Contains 'Gave up after 1 minutes'
+
+$result = Invoke-Wait -Runs @{ c0 = @(New-Run -Conclusion 'failure') } -Commits @{
+    c0 = New-Commit -Parent 'c1'
+} -FailOnFailedCi $false
+Assert-Wait -Name 'soft mode warns and exits 0 on a failed run' -Result $result -Code 0 -Contains '::warning::'
+Assert-Wait -Name 'soft mode writes passed=false on a failed run' -Result $result -Code 0 -Contains 'passed=false'
+
+$result = Invoke-Wait -Runs @{ c0 = @(New-Run -Status 'in_progress' -Conclusion '') } -Commits @{
+    c0 = New-Commit -Parent 'c1'
+} -Timeout 1 -FailOnFailedCi $false
+Assert-Wait -Name 'soft mode warns and exits 0 on timeout' -Result $result -Code 0 -Contains '::warning::'
+Assert-Wait -Name 'soft mode writes passed=false on timeout' -Result $result -Code 0 -Contains 'passed=false'
 
 if ($script:failures -gt 0) { Write-Host "`n$($script:failures) check(s) failed."; exit 1 }
 Write-Host "`nAll checks passed."

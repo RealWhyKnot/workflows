@@ -11,6 +11,7 @@ param(
     [int] $GraceMinutes = 3,
     [int] $MaxDepth = 30,
     [int] $PollSeconds = 30,
+    [bool] $FailOnFailedCi = $true,
     [scriptblock] $Api = $null,
     [scriptblock] $Clock = $null,
     [string] $OutputPath = $env:GITHUB_OUTPUT
@@ -138,16 +139,33 @@ while ($true) {
                 "Those pushes didn't start one, so the nearest run counts.")
         }
         Write-Host "$Workflow passed on $($verdict.Commit): $($run.html_url)"
-        Set-Output -Values @{ sha = $verdict.Commit; 'run-url' = $run.html_url } -OutputPath $OutputPath
+        $outputValues = @{
+            sha       = $verdict.Commit
+            'run-url' = $run.html_url
+            passed    = 'true'
+        }
+        Set-Output -Values $outputValues -OutputPath $OutputPath
         exit 0
     }
     if ($verdict.State -eq 'fail') {
-        Write-Host "::error::$($verdict.Reason) Fix it or re-run $Workflow on that commit, then run this again."
-        exit 1
+        $message = "$($verdict.Reason) Fix it or re-run $Workflow on that commit, then run this again."
+        Set-Output -Values @{ passed = 'false' } -OutputPath $OutputPath
+        if ($FailOnFailedCi) {
+            Write-Host "::error::$message"
+            exit 1
+        }
+        Write-Host "::warning::$message"
+        exit 0
     }
     if ($elapsed -ge $TimeoutMinutes) {
-        Write-Host "::error::Gave up after $TimeoutMinutes minutes. $($verdict.Reason)"
-        exit 1
+        $message = "Gave up after $TimeoutMinutes minutes. $($verdict.Reason)"
+        Set-Output -Values @{ passed = 'false' } -OutputPath $OutputPath
+        if ($FailOnFailedCi) {
+            Write-Host "::error::$message"
+            exit 1
+        }
+        Write-Host "::warning::$message"
+        exit 0
     }
     Write-Host $verdict.Reason
     $elapsed = & $Clock $PollSeconds
