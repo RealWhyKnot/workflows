@@ -10,6 +10,7 @@ param(
     [string] $VersionFile = '',
     [switch] $VersionInGitDir,
     [switch] $PrePush,
+    [switch] $NoPrePush,
     [switch] $Refresh,
     [switch] $ResetConfig,
     [switch] $Force
@@ -36,6 +37,9 @@ if ($Refresh -and ($hasConfigFlag -or $ResetConfig)) {
 if ($ResetConfig -and $hasConfigFlag) {
     throw 'Do not combine -ResetConfig with hook-config options.'
 }
+if ($PrePush -and $NoPrePush) {
+    throw 'Do not combine -PrePush with -NoPrePush.'
+}
 
 $root = (Resolve-Path -LiteralPath $RepoRoot).Path
 $target = Join-Path $root '.githooks'
@@ -59,9 +63,10 @@ $hooks = @(
     } else {
         $preparePath = Join-Path $target 'prepare-commit-msg'
         $skipPrepare = $NoStamp -or ($existingNoStamp -and -not (Test-Path -LiteralPath $preparePath -PathType Leaf))
+        $hasPrePushLane = Test-Path -LiteralPath (Join-Path $root '.github/lint/pre-push-lane') -PathType Leaf
         'commit-msg'
         if (-not $skipPrepare) { 'prepare-commit-msg' }
-        if ($PrePush) { 'pre-push' }
+        if (-not $NoPrePush -and ($PrePush -or $hasPrePushLane)) { 'pre-push' }
     }
 )
 

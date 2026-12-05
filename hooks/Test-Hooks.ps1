@@ -356,6 +356,32 @@ try {
         $refusedReset = $true
     }
     Assert -Name '-ResetConfig with -CheckConventional is refused' -Condition $refusedReset
+
+    $laneRoot = Join-Path $installRoot 'with-lane'
+    $null = New-Item -ItemType Directory -Path (Join-Path $laneRoot '.github/lint') -Force
+    $null = Invoke-Git @('-C', $laneRoot, 'init', '--quiet')
+    [System.IO.File]::WriteAllText((Join-Path $laneRoot '.github/lint/pre-push-lane'), "#!/usr/bin/env bash`n")
+    $null = & $installer -RepoRoot $laneRoot *>&1
+    $laneHooks = Join-Path $laneRoot '.githooks'
+    Assert -Name 'pre-push is installed by default when pre-push-lane exists' -Condition (
+        (Test-Path -LiteralPath (Join-Path $laneHooks 'pre-push') -PathType Leaf) -and
+        ([System.IO.File]::ReadAllText((Join-Path $laneHooks 'pre-push')) -ceq $shippedPush))
+
+    $optOutRoot = Join-Path $installRoot 'opt-out-lane'
+    $null = New-Item -ItemType Directory -Path (Join-Path $optOutRoot '.github/lint') -Force
+    $null = Invoke-Git @('-C', $optOutRoot, 'init', '--quiet')
+    [System.IO.File]::WriteAllText((Join-Path $optOutRoot '.github/lint/pre-push-lane'), "#!/usr/bin/env bash`n")
+    $null = & $installer -RepoRoot $optOutRoot -NoPrePush *>&1
+    Assert -Name '-NoPrePush skips pre-push even when pre-push-lane exists' -Condition (
+        -not (Test-Path -LiteralPath (Join-Path $optOutRoot '.githooks/pre-push') -PathType Leaf))
+
+    $refusedPrePush = $false
+    try {
+        $null = & $installer -RepoRoot $laneRoot -PrePush -NoPrePush *>&1
+    } catch [System.Management.Automation.RuntimeException] {
+        $refusedPrePush = $true
+    }
+    Assert -Name '-PrePush with -NoPrePush is refused' -Condition $refusedPrePush
 } finally {
     Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
