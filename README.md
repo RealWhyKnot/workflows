@@ -478,7 +478,7 @@ Installs a minimal Rust toolchain (reading `rust-toolchain.toml` from `working-d
 
 ### setup-nsis
 
-Windows only. Installs NSIS via Chocolatey (3 retries, 30 s apart) and adds it to `PATH` unless `makensis /VERSION` already matches `version` (major.minor, default `3.12`).
+Windows only. Unless `makensis /VERSION` already matches `version` (major.minor, default `3.12`), downloads pinned NSIS archives (`3.12`) directly from SourceForge with SHA-256 verification (3 retries, 30 s apart), falling back to Chocolatey (and using Chocolatey for unpinned versions), then adds it to `PATH`.
 
 ```yaml
 - uses: RealWhyKnot/workflows/setup-nsis@v1
