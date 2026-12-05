@@ -44,10 +44,10 @@ jobs:
           persist-credentials: false
 
       - name: Workflow syntax
-        uses: RealWhyKnot/workflows/workflow-syntax@v1
+        uses: RealWhyKnot/workflows/workflow-syntax@v2026.12.5.0
 
       - name: Conformance
-        uses: RealWhyKnot/workflows/conformance@v1
+        uses: RealWhyKnot/workflows/conformance@v2026.12.5.0
         with:
           pins: ${{ inputs.pins }}
           lint-baseline: ${{ inputs.lint-baseline }}
@@ -75,7 +75,7 @@ jobs:
 
       - name: Set up lint tools
         if: hashFiles('.github/lint/repo_checks.sh') != ''
-        uses: RealWhyKnot/workflows/setup-lint-tools@v1
+        uses: RealWhyKnot/workflows/setup-lint-tools@v2026.12.5.0
 
       - name: Run repo checks
         if: hashFiles('.github/lint/repo_checks.sh') != ''
