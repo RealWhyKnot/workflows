@@ -28,13 +28,15 @@ function Resolve-Bash {
     [OutputType([string])]
     param()
     if ($env:OS -ne 'Windows_NT') {
-        $command = Get-Command bash -CommandType Application -ErrorAction SilentlyContinue
-        if ($null -ne $command -and $command.Source) { return $command.Source }
+        $source = Get-Command bash -CommandType Application -ErrorAction SilentlyContinue |
+            Where-Object { $_.Source } |
+            Select-Object -First 1 -ExpandProperty Source
+        if ($source) { return [string]$source }
         return ''
     }
     $candidates = [System.Collections.Generic.List[string]]::new()
-    $gitCommand = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
-    if ($null -ne $gitCommand -and $gitCommand.Source) {
+    foreach ($gitCommand in @(Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
+        if (-not $gitCommand.Source) { continue }
         $gitDir = Split-Path -Parent $gitCommand.Source
         $gitDirName = Split-Path -Leaf $gitDir
         $gitRoot = $gitDir
@@ -59,7 +61,7 @@ function Resolve-Bash {
     }
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            return $candidate
+            return [string]$candidate
         }
     }
     $bashCommands = @(Get-Command bash -All -CommandType Application -ErrorAction SilentlyContinue)
@@ -68,7 +70,7 @@ function Resolve-Bash {
         if (-not $source) { continue }
         if ($source -match '(?i)\\(WindowsApps|System32)\\bash\.exe$') { continue }
         if (Test-Path -LiteralPath $source -PathType Leaf) {
-            return $source
+            return [string]$source
         }
     }
     return ''
@@ -104,6 +106,11 @@ $script:failures = 0
 $script:hooksDir = $PSScriptRoot
 $actionYml = Join-Path (Split-Path -Parent $PSScriptRoot) 'commit-subjects/action.yml'
 $script:bash = Resolve-Bash
+Assert -Name 'Resolve-Bash returns a single string path' -Condition (
+    ($script:bash -is [string]) -and
+    ((-not $script:bash) -or (
+        (Test-Path -LiteralPath $script:bash -PathType Leaf) -and
+        ($script:bash -notmatch '\s/bin/bash')))) -Detail "got '$($script:bash -join ', ')'"
 
 foreach ($file in @('commit-msg', 'prepare-commit-msg')) {
     $path = Join-Path $script:hooksDir $file
