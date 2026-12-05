@@ -23,6 +23,57 @@ function Assert {
     else { Write-Host "FAIL  $Name$(if ($Detail) { " -- $Detail" })"; $script:failures++ }
 }
 
+function Resolve-Bash {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    if ($env:OS -ne 'Windows_NT') {
+        $command = Get-Command bash -CommandType Application -ErrorAction SilentlyContinue
+        if ($null -ne $command -and $command.Source) { return $command.Source }
+        return ''
+    }
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    $gitCommand = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
+    if ($null -ne $gitCommand -and $gitCommand.Source) {
+        $gitDir = Split-Path -Parent $gitCommand.Source
+        $gitDirName = Split-Path -Leaf $gitDir
+        $gitRoot = $gitDir
+        if ($gitDirName -in @('cmd', 'bin')) {
+            $parentDir = Split-Path -Parent $gitDir
+            if ($parentDir -and (Split-Path -Leaf $parentDir) -in @('mingw64', 'mingw32', 'usr')) {
+                $gitRoot = Split-Path -Parent $parentDir
+            } else {
+                $gitRoot = $parentDir
+            }
+        }
+        if ($gitRoot) {
+            $candidates.Add((Join-Path $gitRoot 'bin\bash.exe'))
+            $candidates.Add((Join-Path $gitRoot 'usr\bin\bash.exe'))
+        }
+    }
+    foreach ($programFiles in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if ($programFiles) {
+            $candidates.Add((Join-Path $programFiles 'Git\bin\bash.exe'))
+            $candidates.Add((Join-Path $programFiles 'Git\usr\bin\bash.exe'))
+        }
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return $candidate
+        }
+    }
+    $bashCommands = @(Get-Command bash -All -CommandType Application -ErrorAction SilentlyContinue)
+    foreach ($command in $bashCommands) {
+        $source = $command.Source
+        if (-not $source) { continue }
+        if ($source -match '(?i)\\(WindowsApps|System32)\\bash\.exe$') { continue }
+        if (Test-Path -LiteralPath $source -PathType Leaf) {
+            return $source
+        }
+    }
+    return ''
+}
+
 function Invoke-Hook {
     [CmdletBinding()]
     [OutputType([int])]
@@ -36,7 +87,7 @@ function Invoke-Hook {
         Remove-Item -LiteralPath $configFile -Force
     }
     Copy-Item -LiteralPath (Join-Path $script:hooksDir 'commit-msg') (Join-Path $script:sandbox 'commit-msg') -Force
-    $null = & bash (Join-Path $script:sandbox 'commit-msg') $messageFile 2>&1
+    $null = & $script:bash (Join-Path $script:sandbox 'commit-msg') $messageFile 2>&1
     return $LASTEXITCODE
 }
 
@@ -44,15 +95,15 @@ function Invoke-PrepareHook {
     [CmdletBinding()]
     [OutputType([int])]
     param([string] $Message, [string] $Source = '')
-    $clock = 'date() { printf "%s\n" "2026.9.8"; }; export -f date; exec bash "$@"'
-    $null = & bash -c $clock -- '.githooks/prepare-commit-msg' $Message $Source 2>&1
+    $clock = 'date() { printf "%s\n" "2026.9.8"; }; export -f date; exec "$BASH" "$@"'
+    $null = & $script:bash -c $clock -- '.githooks/prepare-commit-msg' $Message $Source 2>&1
     return $LASTEXITCODE
 }
 
 $script:failures = 0
 $script:hooksDir = $PSScriptRoot
 $actionYml = Join-Path (Split-Path -Parent $PSScriptRoot) 'commit-subjects/action.yml'
-$bash = (Get-Command bash -ErrorAction SilentlyContinue)
+$script:bash = Resolve-Bash
 
 foreach ($file in @('commit-msg', 'prepare-commit-msg')) {
     $path = Join-Path $script:hooksDir $file
@@ -81,7 +132,7 @@ if ($actionText -match $actionPattern) {
     Assert -Name 'the commit-subjects action declares a default stamp pattern' -Condition $false
 }
 
-if ($bash) {
+if ($script:bash) {
     $script:sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('hooks-' + [System.Guid]::NewGuid().ToString('N'))
     $sandbox = $script:sandbox
     $null = New-Item -ItemType Directory -Path $sandbox -Force
