@@ -4,7 +4,6 @@
 param(
     [string] $Remote = 'origin',
     [string] $Branch = 'main',
-    [string] $Repository = 'RealWhyKnot/workflows',
     [string] $MovingTag = 'v1',
     [string] $Timezone = 'America/Chicago',
     [switch] $PlanOnly
@@ -67,17 +66,6 @@ if ($null -eq $next) {
 Write-Host "Next release: $($next.Tag) after $($next.Previous), at $($sha.Substring(0, 7)), moving $MovingTag."
 if ($PlanOnly) {
     exit 0
-}
-
-$wait = @{
-    Sha        = $sha
-    Repository = $Repository
-    Workflow   = 'ci.yml'
-    OutputPath = ''
-}
-& (Join-Path $root 'wait-for-ci/Wait-ForCi.ps1') @wait
-if ($LASTEXITCODE -ne 0) {
-    throw "CI hasn't passed on $($sha.Substring(0, 7)), so $($next.Tag) was not tagged."
 }
 
 $tree = Join-Path ([IO.Path]::GetTempPath()) ('workflows-release-' + [guid]::NewGuid().ToString('N'))

@@ -174,8 +174,7 @@ $script:unshippedPattern = '(' + (@(
         '\.md$'
         '(^|/)Test-[^/]*\.ps1$'
         '(^|/)(tests|selftest)/'
-        '^\.github/(workflows/(ci|commits|release)\.yml$|dependabot\.yml$|scripts/)'
-        '^\.githooks/'
+        '^\.github/(workflows/release\.yml$|dependabot\.yml$|scripts/)'
         '^\.git(ignore|attributes)$'
     ) -join '|') + ')'
 

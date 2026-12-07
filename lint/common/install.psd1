@@ -1,5 +1,0 @@
-@{
-    Merge = @(
-        @{ File = '.gitattributes' }
-    )
-}
