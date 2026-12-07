@@ -12,5 +12,4 @@ jobs:
   check:
     uses: ./.github/workflows/commit-msg-check.yml
     with:
-      check-stamp: false
       check-conventional: true
