@@ -521,7 +521,7 @@ Installs and caches SHA-256-verified binaries on Ubuntu x64: `typos` 1.52.2, `zi
 
 ### hooks
 
-`commit-msg` blocks subjects with en/em dashes or extra build stamps (skipping conventional/body checks on merge, revert, `fixup!`, and `squash!` commits), and `prepare-commit-msg` appends the current stamp. Their default pattern is tested to stay identical to `commit-subjects`.
+`commit-msg` blocks subjects with en/em dashes or extra build stamps (skipping conventional/body checks on merge, revert, `fixup!`, `squash!`, and `amend!` commits), and `prepare-commit-msg` appends the current stamp while leaving `fixup!`, `squash!`, and `amend!` subjects untouched. Their default pattern is tested to stay identical to `commit-subjects`.
 
 ```powershell
 pwsh path/to/workflows/hooks/Install-Hooks.ps1 -RepoRoot .
