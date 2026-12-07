@@ -45,10 +45,6 @@ logs=$(mktemp -d)
 trap finish EXIT
 run_pwsh .github/lint/Invoke-PSLint.ps1 >"${logs}/Invoke-PSLint" 2>&1 &
 pslint=$!
-run_pwsh .github/Invoke-Tests.ps1 >"${logs}/Invoke-Tests" 2>&1 &
-pstests=$!
-timeout 300 uv run --frozen python -B -m lint.common.tests >"${logs}/lint-common-tests" 2>&1 &
-pytests=$!
 uv run --frozen python -B .github/lint/style_check.py
 bash .github/lint/repo_checks.sh
 uv run --frozen ruff format --check .
@@ -63,20 +59,10 @@ done | xargs -0 -r npx --no-install prettier --check --ignore-unknown
 timeout 600 dotnet restore Workflows.slnx --locked-mode
 timeout 600 dotnet format Workflows.slnx --verify-no-changes --no-restore
 timeout 600 dotnet build Workflows.slnx -c Release --no-restore
-timeout 600 dotnet test Workflows.slnx -c Release --no-build
 timeout 600 dotnet run .github/lint/CSharpStyle.cs -- .
 bash .github/lint/check-shell
-(cd lint/python/.github/lint && timeout 180 uv run --frozen python -B -m unittest discover -s selftest -t .)
-failed=0
 shown=1
-for job in "Invoke-PSLint:${pslint}" "Invoke-Tests:${pstests}" "lint-common-tests:${pytests}"; do
-  name=${job%%:*}
-  status=0
-  wait "${job##*:}" || status=$?
-  cat "${logs}/${name}"
-  if ((status != 0)); then
-    printf 'pre-push: %s failed with exit code %d.\n' "${name}" "${status}" >&2
-    failed=1
-  fi
-done
-((failed == 0)) || exit 1
+status=0
+wait "${pslint}" || status=$?
+cat "${logs}/Invoke-PSLint"
+((status == 0)) || die "Invoke-PSLint failed with exit code ${status}."

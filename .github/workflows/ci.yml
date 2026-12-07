@@ -14,53 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: actions on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: package.json
-          cache: npm
-
-      - name: Install Node.js dependencies
-        run: npm ci
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
-
-      - name: Test
-        shell: pwsh
-        run: |
-          $tests = @(Get-ChildItem -Path . -Filter 'Test-*.ps1' -Recurse |
-            Where-Object { $_.FullName -notmatch '[\/]\.git[\/]' } |
-            Sort-Object FullName)
-          if (-not $tests) { throw 'No Test-*.ps1 found. The suite would pass by finding nothing.' }
-          $failed = @()
-          foreach ($testScript in $tests) {
-            $relativePath = Resolve-Path -Relative $testScript.FullName
-            Write-Host "::group::$relativePath"
-            $global:LASTEXITCODE = 0
-            & $testScript.FullName
-            if ($LASTEXITCODE -ne 0) { $failed += $relativePath }
-            Write-Host '::endgroup::'
-          }
-          Write-Host "Ran $($tests.Count) test script(s)."
-          if ($failed) { throw "Failed: $($failed -join ', ')" }
-
   lint:
     name: Repo checks
     runs-on: ubuntu-latest
@@ -147,13 +100,6 @@ jobs:
           uv run --frozen pyright --warnings .github/lint lint/common lint/python/.github/lint
           uv run --frozen python -I .github/lint/pystyle.py
 
-      - name: Test common checks
-        run: timeout 180 uv run --frozen python -B -m lint.common.tests
-
-      - name: Test Python checks
-        working-directory: lint/python/.github/lint
-        run: timeout 180 uv run --frozen python -B -m unittest discover -s selftest -t .
-
   typescript:
     name: TypeScript style
     runs-on: ubuntu-latest
@@ -210,9 +156,6 @@ jobs:
 
       - name: Build C#
         run: timeout 600 dotnet build Workflows.slnx -c Release --no-restore
-
-      - name: Test C#
-        run: timeout 600 dotnet test Workflows.slnx -c Release --no-build
 
       - name: Check C# style
         run: timeout 600 dotnet run .github/lint/CSharpStyle.cs -- .

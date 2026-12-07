@@ -635,7 +635,7 @@ Inside a tagged release, reusable workflows call actions at that same tag so pin
 
 Run `.github/scripts/New-Release.ps1` after pushing to `main` (pass `-PlanOnly` to preview). It waits for CI, confirms non-doc/test/CI changes exist, tags the next revision, and moves `v1`, triggering `release.yml`.
 
-CI runs `Test-*.ps1` on Ubuntu and Windows, plus `actionlint`, `workflow-syntax`, and `conformance`. `commits.yml` enforces conventional subjects on this repo only. Enable the local hook with `git config core.hooksPath .githooks` (needs `pwsh` with PSScriptAnalyzer, Node, `uv`, .NET 10 SDK, `shellcheck`, `shfmt`, `typos`, `gitleaks`, `actionlint`, and `zizmor`) and run it from Git Bash on Windows or any shell on Linux and macOS.
+CI runs the repo checks, `workflow-syntax`, and `conformance` against this repo, then lints its PowerShell, Python, TypeScript, C#, and shell code. `commits.yml` enforces conventional subjects on this repo only. Enable the local hook with `git config core.hooksPath .githooks` (needs `pwsh` with PSScriptAnalyzer, Node, `uv`, .NET 10 SDK, `shellcheck`, `shfmt`, `typos`, `gitleaks`, `actionlint`, and `zizmor`) and run it from Git Bash on Windows or any shell on Linux and macOS.
 
 ## License
 
